@@ -91,6 +91,22 @@ if [ "$WITH_DATA" -eq 1 ]; then
   fi
   rm -f "$OUTPUT_DIR/.tar.err"
   echo "wrote $DATA_OUT ($(du -h "$DATA_OUT" | cut -f1))"
+
+  # A dump without the key files cannot restore encrypted secrets (and
+  # jwt.key keeps existing sessions): archive both from the key directory
+  # (ARTEX_JWT_KEY_DIR, else the checkout root where Termux runs leave them).
+  KEY_DIR="${ARTEX_JWT_KEY_DIR:-.}"
+  KEY_FILES=()
+  for k in secret.key jwt.key; do
+    [ -f "$KEY_DIR/$k" ] && KEY_FILES+=("$k")
+  done
+  if [ "${#KEY_FILES[@]}" -gt 0 ]; then
+    KEY_OUT="$OUTPUT_DIR/artex-keys-$TS.tar.gz"
+    tar -czf "$KEY_OUT" -C "$KEY_DIR" "${KEY_FILES[@]}"
+    echo "wrote $KEY_OUT ($(du -h "$KEY_OUT" | cut -f1)) — keep it with the dump"
+  else
+    echo "warning: no secret.key/jwt.key in $KEY_DIR — encrypted secrets in this dump will be unrestorable without them" >&2
+  fi
 fi
 
 prune() {

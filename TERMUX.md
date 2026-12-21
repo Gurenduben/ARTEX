@@ -159,6 +159,15 @@ With `sandbox=off`, agent `Bash` runs in Termux with your `PATH`
   `NODE_OPTIONS=--max-old-space-size=2048` (or lower, per device), or
   build the UI on a computer and re-run with `ARTEX_SKIP_FRONTEND=1`
   after copying `server/webui/dist` into the checkout.
+- **`database holds N encrypted secret(s) but no key is available`** —
+  an earlier run encrypted a secret, but its `secret.key` is not in the
+  key directory (the checkout root by default). Find it
+  (`find ~ -name secret.key`) and copy it to `~/ARTEX/secret.key`
+  (mode 0600). If it is truly lost, that one secret is unrecoverable by
+  design: clear its `enc:v1:` value (usually `llm_profiles.api_key` or a
+  search-key `settings` row) with `psql`, restart, and re-enter it — a
+  fresh key is generated. Prevention: keep `secret.key` with the database
+  backup (`scripts/backup.sh --with-data` archives it).
 - **`go: downloading …` hangs forever** — module downloads need network
   to `proxy.golang.org`; `pkg` packages likewise. Re-run once on Wi-Fi.
 - **Setup token lost** — it's only printed at startup for a fresh
