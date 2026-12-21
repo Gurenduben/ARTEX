@@ -47,6 +47,7 @@ type configSnapshot struct {
 	NoiseProfile      string   `json:"noise_profile"`
 	UntrustedBoundary bool     `json:"untrusted_boundary"`
 	TrustedProxies    []string `json:"trusted_proxies"`
+	Termux            bool     `json:"termux"`
 }
 
 // logConfigSnapshot emits one structured line so an operator can reproduce the
@@ -202,10 +203,21 @@ func run() int {
 		NoiseProfile:      egress.ProfileFromEnv().Name,
 		UntrustedBoundary: agent.UntrustedBoundaryEnabled(),
 		TrustedProxies:    trustedAddrs,
+		Termux:            config.IsTermuxOrAndroid(),
 	})
 
 	// Agent processes run as the executor identity, never as the server's root (see
 	// server/execpriv.go). An explicit option that cannot be applied stops the start.
+	//
+	// On Termux/Android there is only the app's own UID and no way to drop
+	// to another one (a rooted Termux shell would otherwise "succeed" the
+	// root check and then fail chowning to a uid Android does not have).
+	// Default the drop off there unless the operator asked for it; the
+	// isolation self-test below then takes the same explicit degraded path
+	// as ARTEX_ALLOW_UNISOLATED=1, banner included. See TERMUX.md.
+	if config.IsTermuxOrAndroid() && !flagWasSet("exec-uid") && !flagWasSet("exec-gid") {
+		*execUID = -1
+	}
 	priv, err := server.ResolveExecPrivilege(*execUID, *execGID, flagWasSet("exec-uid") || flagWasSet("exec-gid"))
 	if err != nil {
 		slog.Error("[config] resolve exec privilege failed", "err", err)
@@ -233,7 +245,12 @@ func run() int {
 	if keyLockErr != nil {
 		selfTest = errors.Join(keyLockErr, selfTest)
 	}
-	allowUnisolated := server.AllowUnisolatedFromEnv() || *devNoIsolation
+	// Termux/Android cannot isolate agent processes at all (single app UID,
+	// no privilege drop), so it takes the explicit degraded path by
+	// construction rather than failing every start; the degraded banner
+	// still tells the operator exactly what that exposes. Everywhere else
+	// the fail-closed default is unchanged.
+	allowUnisolated := server.AllowUnisolatedFromEnv() || *devNoIsolation || config.IsTermuxOrAndroid()
 	isolation, err := server.EnforceIsolation(runtime.GOOS, priv, selfTest, allowUnisolated)
 	if err != nil {
 		slog.Error("[config] enforce isolation failed", "err", err)

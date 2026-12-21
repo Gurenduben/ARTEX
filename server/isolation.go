@@ -96,10 +96,11 @@ func isolationRequired(goos string, p ExecPrivilege) bool {
 }
 
 // degradedBanner is the warning a degraded start logs when ARTEX_ALLOW_UNISOLATED=1
-// (or -dev-insecure-no-isolation) explicitly overrides fail-closed startup.
+// (or -dev-insecure-no-isolation, or a Termux/Android host, which cannot isolate
+// at all) explicitly overrides fail-closed startup.
 func degradedBanner(cause error, canIsolate bool) []string {
 	bar := strings.Repeat("!", 78)
-	why := "!! " + AllowUnisolatedEnv + "=1 is set (host cannot isolate agents without Linux root + -exec-uid). DEVELOPMENT ONLY."
+	why := "!! The host cannot isolate agents (no Linux root privilege drop) and a degraded start was allowed (" + AllowUnisolatedEnv + "=1, -" + DevNoIsolationFlag + ", or Termux/Android). DEVELOPMENT ONLY."
 	if canIsolate {
 		why = "!! " + AllowUnisolatedEnv + "=1 / -" + DevNoIsolationFlag + " is set. DEVELOPMENT ONLY."
 	}

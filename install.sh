@@ -3,6 +3,16 @@
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
+# Termux has no Docker daemon to offer: hand off to the native installer,
+# which provisions PostgreSQL from Termux packages and builds the binary
+# on-device (see TERMUX.md). Detection mirrors config.IsTermuxOrAndroid.
+if [ -n "${TERMUX_VERSION:-}" ]; then
+  exec ./termux-install.sh "$@"
+fi
+case "${PREFIX:-}" in
+  */com.termux/*) exec ./termux-install.sh "$@" ;;
+esac
+
 info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
