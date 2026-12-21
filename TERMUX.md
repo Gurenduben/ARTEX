@@ -36,7 +36,7 @@ build is years behind and may lack current packages). Then, in Termux:
 
 ```bash
 pkg install git
-git clone https://github.com/BaaRai/ARTEX.git
+git clone https://github.com/Gurenduben/ARTEX.git
 cd ARTEX
 ./termux-install.sh
 ```
