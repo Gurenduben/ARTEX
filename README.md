@@ -633,20 +633,72 @@ runtime supports it.
 
 ### Option 6: Termux on Android (no Docker)
 
-ARTEX also runs under [Termux](https://termux.dev) on a phone or tablet — PostgreSQL from
-Termux packages, the binary built on-device, agents executing locally (`sandbox=off` is the
-Termux default). No Docker daemon and no root required:
+ARTEX also runs under [Termux](https://termux.dev) on a phone or tablet — no Docker daemon and
+no root required. There is no Android build of the container runner, so the pieces the Compose
+stack provides come from Termux packages instead, and agent commands execute locally in Termux
+itself (`ARTEX_SANDBOX=off` is the automatic default on Termux; the binary detects Termux and
+starts in that explicit degraded mode with its warning banner — everything else, the console, the
+agents, traffic recording and findings with evidence, is the same single binary).
+
+Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or
+[GitHub](https://github.com/termux/termux-app/releases) (the Play Store build is years behind),
+then in Termux:
 
 ```bash
 pkg install git
 git clone https://github.com/BaaRai/ARTEX.git
 cd ARTEX
-./termux-install.sh   # PostgreSQL + config.json + on-device build
-./termux-run.sh       # http://127.0.0.1:8787
+./termux-install.sh
+./termux-run.sh
 ```
 
-See [TERMUX.md](TERMUX.md) for the details, the optional agent toolset
-(`ARTEX_TERMUX_TOOLS=1`), and the security trade-off of local execution.
+`./install.sh` (and `./update.sh`) on Termux do the same thing — they hand off to
+`termux-install.sh`, since there is no Docker to offer.
+
+`termux-install.sh` is idempotent and:
+
+1. `pkg install`s Go, Node.js, git, curl, rsync and PostgreSQL;
+2. initialises a PostgreSQL cluster in `~/artex-pgdata` listening on `127.0.0.1` only
+   (trust auth — Termux has one OS user), creates the `artex` role and database, and writes a
+   matching `config.json`. If you already have a `config.json` or set `ARTEX_PG_DSN`, provisioning
+   is skipped and the external database is used unchanged;
+3. builds the single binary with `./build.sh` (pure-Go `linux/arm64`, Next.js UI embedded via
+   `-tags embedui`). The first build also compiles the frontend (`npm ci` + static export) and can
+   take a while on-device.
+
+`termux-run.sh` starts the local PostgreSQL cluster if it isn't answering yet, takes a
+`termux-wake-lock` when Termux:API is installed, and runs `./artex` under the `start.sh`
+supervisor (crash → restart with backoff, Ctrl-C stops cleanly). Open
+**http://127.0.0.1:8787** in the browser on the device and paste the one-time setup token from the
+startup log into `/setup` (background it with `nohup ./termux-run.sh >artex.log 2>&1 &` and use
+`grep "Setup token" artex.log`). To reach the console from a computer instead, run
+`adb forward tcp:8787 tcp:8787` — or `./termux-run.sh -addr 0.0.0.0:8787` to bind all interfaces
+(see the warning below before doing that).
+
+Useful knobs:
+
+| Variable | Effect |
+| --- | --- |
+| `ARTEX_TERMUX_TOOLS=1` | also install the agent toolset: ripgrep/jq/nmap/dnsutils/whois/netcat from Termux packages, plus checksum-verified nuclei, httpx, subfinder, katana, ffuf, dalfox and sqlmap into `~/.local/bin` (same pins as the worker `Dockerfile`) |
+| `ARTEX_SKIP_FRONTEND=1` | reuse an existing `server/webui/dist` instead of building the UI on-device (build it on a computer and copy the checkout over) |
+| `ARTEX_PGDATA` / `ARTEX_PG_PORT` | PostgreSQL cluster directory / port (defaults `~/artex-pgdata`, `5432`) |
+| `ARTEX_TERMUX_ADDR` / `ARTEX_TERMUX_PROXY` | console / recording-proxy listen addresses (defaults `127.0.0.1:8787` / `127.0.0.1:8788`); plain artex flags after the script name override them, e.g. `./termux-run.sh -addr :9000` |
+
+> **Security:** with the container sandbox unavailable, agent `Bash`, custom tools and MCP stdio
+> servers run **as your Termux user** and can read ARTEX's keys, `config.json` (database
+> credentials) and data — the same exposure as `ARTEX_SANDBOX=off` on a server, announced by the
+> degraded-isolation startup banner. The target gate, intercept rules and scope allowlists still
+> govern the tools' own traffic; they cannot contain a compromised shell. Keep the console on
+> loopback (the default), exempt Termux from Android battery optimisation if you leave it running
+> in the background, and only run tasks against targets you trust with shell access to the device.
+
+Agent tools work as on a desktop Termux install — anything on `PATH` (`$PREFIX/bin`,
+`~/.local/bin`) is available to agent `Bash`. Notes: `nmap` is an unprivileged connect scan
+(`-sT`; SYN/UDP/OS scans need root), and the browser tools (Playwright/Chromium and the shared
+browser) are unavailable on Termux. To update later: `git pull && ./termux-install.sh` (keeps
+`config.json`, `data/` and the database cluster), then `./termux-run.sh` again. Full details,
+including troubleshooting (PostgreSQL not starting, frontend build running out of memory, ports
+in use), are in [TERMUX.md](TERMUX.md).
 
 ---
 
