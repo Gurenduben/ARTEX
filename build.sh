@@ -137,7 +137,15 @@ else
   if [ "${ARTEX_SKIP_NPM_CI:-0}" != "1" ]; then
     (cd web && npm ci --ignore-scripts)
   fi
-  (cd web && npm run build:static)
+  # Next.js 16 builds with Turbopack by default, but Turbopack needs native
+  # bindings that don't exist for android/arm64 (only WASM is loaded there,
+  # and the build aborts with "Turbopack is not supported on this platform").
+  # On Android/Termux fall back to webpack; everywhere else keep Turbopack.
+  if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null)" = "Android" ]; then
+    (cd web && NEXT_EXPORT=1 npx next build --webpack)
+  else
+    (cd web && npm run build:static)
+  fi
   info "Syncing frontend assets to server/webui/dist"
   mkdir -p server/webui/dist
   rsync -a --delete web/out/ server/webui/dist/
