@@ -199,12 +199,12 @@ if [ "${ARTEX_TERMUX_TOOLS:-0}" = "1" ]; then
 fi
 
 # ── Build the single binary ──────────────────────────────────────────────────
-# linux/<arch> with CGO_ENABLED=0 (build.sh sets it): a pure-Go static
-# binary, which is what runs on the Android kernel under Termux. Building
-# GOOS=android is also accepted by build.sh, but linux/arm64 matches the
-# prebuilt recon tool archives Termux users already download.
-info "Building ARTEX for linux/$GOARCH (frontend build included unless ARTEX_SKIP_FRONTEND=1)"
-ARTEX_TARGET_OS=linux ARTEX_TARGET_ARCH="$GOARCH" ARTEX_OUTPUT="$PWD/artex" ARTEX_COMPRESS=off ./build.sh
+# android/<arch> with CGO_ENABLED=0 (build.sh sets it): a pure-Go binary
+# built for the same OS target as Termux's own Go toolchain. Do NOT use
+# GOOS=linux here: linux/arm64 Go binaries fault at startup on the Android
+# kernel (vdso/auxv ABI mismatch — fatal signal in the Go runtime).
+info "Building ARTEX for android/$GOARCH (frontend build included unless ARTEX_SKIP_FRONTEND=1)"
+ARTEX_TARGET_OS=android ARTEX_TARGET_ARCH="$GOARCH" ARTEX_OUTPUT="$PWD/artex" ARTEX_COMPRESS=off ./build.sh
 [ -x ./artex ] || die "build produced no ./artex binary"
 ok "Built ./artex ($(du -h ./artex | cut -f1))"
 

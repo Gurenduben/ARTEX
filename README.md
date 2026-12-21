@@ -396,7 +396,7 @@ cd ARTEX
    Termux has one OS user), creates the `artex` role/database, and writes a matching `config.json`.
    If you already have a `config.json` or set `ARTEX_PG_DSN`, provisioning is skipped and the
    external database is used unchanged;
-3. builds `./artex` with `./build.sh` — a pure-Go `linux/arm64` binary with the Next.js UI
+3. builds `./artex` with `./build.sh` — a pure-Go `android/arm64` binary with the Next.js UI
    embedded. The first build also compiles the frontend and can take a while on-device.
 
 `termux-run.sh` starts the local PostgreSQL cluster if it isn't answering, takes a
@@ -450,11 +450,11 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ```
 
 Only `-tags embedui` embeds the frontend into the binary. `build.sh` also accepts explicit
-targets, including Termux/Android builds (`--target android/arm64`; on-device builds normally use
-`linux/arm64`, which runs on the Android kernel):
+targets, including Termux/Android builds (`--target android/arm64` — the on-device build; a
+`linux/arm64` binary faults at startup on the Android kernel):
 
 ```bash
-./build.sh --target linux/arm64
+./build.sh --target android/arm64
 ./build.sh --release   # multi-platform archives + SHA256SUMS (see Option 4)
 ```
 

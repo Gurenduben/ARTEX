@@ -56,7 +56,7 @@ The installer:
    writes a matching `config.json` (skipped if you already have a
    `config.json` or set `ARTEX_PG_DSN`);
 3. builds the single binary with `./build.sh` — a pure-Go
-   `linux/arm64` executable with the Next.js UI embedded. The first
+   `android/arm64` executable with the Next.js UI embedded. The first
    build compiles the frontend (`npm ci` + static export) and can take
    a while and a few hundred MB of RAM on-device. The frontend step
    uses webpack on Android — Next.js 16's default Turbopack has no
