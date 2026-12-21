@@ -10,19 +10,17 @@
 # in-database, compatible with the backend (x/crypto/bcrypt). The running process
 # reads that version only at startup, so ARTEX must be restarted after a reset.
 #
-# Two deployments:
-#   local (default) — host connects to the database directly with psql. Connection
-#                    info priority: args > --dsn/$ARTEX_PG_DSN > config.json database.*
-#   docker          — runs psql inside the postgres container via `docker compose
-#                    exec` (or `docker exec`) (compose does not expose 5432 by default).
+# One deployment (this fork is Termux/native-only; there is no Docker mode):
+#   local — the host connects to the database directly with psql. Connection
+#           info priority: args > --dsn/$ARTEX_PG_DSN > config.json database.*
+#           (on Termux, `pkg install postgresql` provides psql and the cluster
+#           termux-install.sh created listens on 127.0.0.1:5432).
 #
 # Usage examples:
 #   ./reset-password.sh                          # local, auto-reads config.json/env, prompts for the new password
 #   ./reset-password.sh -p 'New-Passphrase!'     # local, new password given directly (at least 12 characters)
 #   ./reset-password.sh --dsn postgres://u:p@h:5432/artex
 #   ./reset-password.sh -H 127.0.0.1 -P 5433 -U autopentest -W pass -d artex
-#   ./reset-password.sh -m docker                # docker deployment (reads POSTGRES_* from .env)
-#   ./reset-password.sh -m docker -c pg-container-name --exec docker
 #
 # Security: new password via env var + psql \getenv (never in argv), auto-escaped
 # with :'var' (anti-SQL-injection); DB password via PGPASSWORD, also not in argv.
@@ -33,24 +31,20 @@ PASS_KEY="auth.password_hash"
 VERSION_KEY="auth.password_version"
 BCRYPT_COST=10
 
-MODE=""            # local | docker (empty = auto-detect)
 DSN=""
 HOST="" PORT="" USER="" DBPASS="" DBNAME="" SSLMODE=""
 CONFIG=""
-CONTAINER=""       # postgres service/container name in docker mode (default postgres)
-EXEC_KIND=""       # compose | docker (which exec to use in docker mode; empty = auto)
 NEWPASS=""
 ASSUME_YES=0
 
 die() { echo "error: $*" >&2; exit 1; }
 info() { echo "· $*" >&2; }
 
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 # ---- Argument parsing -------------------------------------------------------
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -m|--mode)        MODE="${2:-}"; shift 2 ;;
     --dsn)            DSN="${2:-}"; shift 2 ;;
     -H|--host)        HOST="${2:-}"; shift 2 ;;
     -P|--port)        PORT="${2:-}"; shift 2 ;;
@@ -59,8 +53,6 @@ while [[ $# -gt 0 ]]; do
     -d|--dbname)      DBNAME="${2:-}"; shift 2 ;;
     --sslmode)        SSLMODE="${2:-}"; shift 2 ;;
     --config)         CONFIG="${2:-}"; shift 2 ;;
-    -c|--container)   CONTAINER="${2:-}"; shift 2 ;;
-    --exec)           EXEC_KIND="${2:-}"; shift 2 ;;
     -p|--new-password) NEWPASS="${2:-}"; shift 2 ;;
     -y|--yes)         ASSUME_YES=1; shift ;;
     -h|--help)        usage ;;
@@ -115,17 +107,6 @@ apply_config_fields() {
   done
 }
 
-# ---- Auto-detect mode ---------------------------------------------------------
-if [[ -z "$MODE" ]]; then
-  if [[ -n "$DSN$HOST$USER$DBNAME" || -n "${ARTEX_PG_DSN:-}" || -f "${CONFIG:-config.json}" ]]; then
-    MODE="local"
-  elif command -v docker >/dev/null 2>&1 && [[ -f docker-compose.yml ]]; then
-    MODE="docker"
-  else
-    MODE="local"
-  fi
-fi
-info "deployment mode: $MODE"
 
 # ---- Collect the new password -------------------------------------------------
 if [[ -z "$NEWPASS" ]]; then
@@ -192,108 +173,43 @@ SQL
 )
 
 # ---- Execute ------------------------------------------------------------------
-if [[ "$MODE" == "local" ]]; then
-  # Connection info priority: command line > --dsn/$ARTEX_PG_DSN > config.json
-  if [[ -z "$DSN" && -z "$HOST$USER$DBNAME" ]]; then
-    [[ -n "${ARTEX_PG_DSN:-}" ]] && DSN="$ARTEX_PG_DSN"
-  fi
-  if [[ -z "$DSN" && -z "$HOST$USER$DBNAME" ]]; then
-    cfg="${CONFIG:-config.json}"
-    if [[ -f "$cfg" ]]; then
-      info "reading database config from $cfg"
-      apply_config_fields < <(read_config_json "$cfg")
-    fi
-  fi
-
-  command -v psql >/dev/null 2>&1 || die "psql not found on this machine (install postgresql-client, or use -m docker instead)"
-
-  declare -a PSQL_ARGS=()
-  if [[ -n "$DSN" ]]; then
-    PSQL_ARGS=("$DSN")
-    target="$DSN"
-  else
-    [[ -n "$USER"   ]] || die "missing database user (-U) or a valid config.json/DSN"
-    [[ -n "$DBNAME" ]] || die "missing database name (-d) or a valid config.json/DSN"
-    HOST="${HOST:-127.0.0.1}"; PORT="${PORT:-5432}"; SSLMODE="${SSLMODE:-disable}"
-    PSQL_ARGS=(-h "$HOST" -p "$PORT" -U "$USER" -d "$DBNAME")
-    [[ -n "$SSLMODE" ]] && export PGSSLMODE="$SSLMODE"
-    [[ -n "$DBPASS" ]] && export PGPASSWORD="$DBPASS"
-    target="$USER@$HOST:$PORT/$DBNAME"
-  fi
-
-  info "target database: $target"
-  if [[ "$ASSUME_YES" -ne 1 ]]; then
-    read -r -p "Reset the ARTEX password in this database? [y/N] " ans
-    [[ "$ans" == "y" || "$ans" == "Y" ]] || die "cancelled"
-  fi
-
-  if ! printf '%s\n' "$SQL" | psql "${PSQL_ARGS[@]}" -v ON_ERROR_STOP=1 -q >/dev/null; then
-    die "write failed. If it reports a pgcrypto permission/missing error, use a role allowed to create extensions, or run CREATE EXTENSION pgcrypto manually first."
-  fi
-
-else
-  # ---- docker ----
-  command -v docker >/dev/null 2>&1 || die "docker not found"
-  CONTAINER="${CONTAINER:-postgres}"
-
-  # Detect an available Compose v2 command (prefer CLI plugin, fall back to standalone v2)
-  declare -a COMPOSE_CMD=()
-  detect_compose() {
-    local ver
-    if docker compose version >/dev/null 2>&1; then
-      COMPOSE_CMD=(docker compose)
-      return 0
-    elif command -v docker-compose >/dev/null 2>&1; then
-      ver="$(docker-compose --version 2>/dev/null || true)"
-      if [[ "$ver" =~ version[[:space:]]+v?([2-9]|[1-9][0-9]+)\. ]]; then
-        COMPOSE_CMD=(docker-compose)
-        return 0
-      fi
-    fi
-    return 1
-  }
-
-  # Choose the exec method: prefer compose exec (service name), otherwise docker exec (container name)
-  if [[ -z "$EXEC_KIND" ]]; then
-    if detect_compose && [[ -f docker-compose.yml ]]; then
-      EXEC_KIND="compose"
-    else
-      EXEC_KIND="docker"
-    fi
-  elif [[ "$EXEC_KIND" == "compose" ]]; then
-    detect_compose || die "--exec compose was specified, but neither 'docker compose' nor standalone 'docker-compose' v2 was detected"
-  fi
-
-  # psql credentials inside the container: command line first, then POSTGRES_* from .env, then compose defaults (artex)
-  if [[ -f .env ]]; then
-    # shellcheck disable=SC1091
-    set -a; . ./.env; set +a
-  fi
-  DUSER="${USER:-${POSTGRES_USER:-artex}}"
-  DNAME="${DBNAME:-${POSTGRES_DB:-artex}}"
-  [[ -n "$DBPASS" ]] && export PGPASSWORD="$DBPASS"
-  [[ -z "${PGPASSWORD:-}" && -n "${POSTGRES_PASSWORD:-}" ]] && export PGPASSWORD="$POSTGRES_PASSWORD"
-
-  info "target: psql -U $DUSER -d $DNAME inside container $CONTAINER (exec=$EXEC_KIND)"
-  if [[ "$ASSUME_YES" -ne 1 ]]; then
-    read -r -p "Reset the ARTEX password in this container database? [y/N] " ans
-    [[ "$ans" == "y" || "$ans" == "Y" ]] || die "cancelled"
-  fi
-
-  # -e with a name only (no value) → inherited from the current environment, so the password never appears in the docker command argv.
-  declare -a EXEC_CMD
-  if [[ "$EXEC_KIND" == "compose" ]]; then
-    EXEC_CMD=("${COMPOSE_CMD[@]}" exec -T -e ARTEX_RESET_NEWPASS -e PGPASSWORD "$CONTAINER"
-              psql -U "$DUSER" -d "$DNAME" -v ON_ERROR_STOP=1 -q)
-  else
-    EXEC_CMD=(docker exec -i -e ARTEX_RESET_NEWPASS -e PGPASSWORD "$CONTAINER"
-              psql -U "$DUSER" -d "$DNAME" -v ON_ERROR_STOP=1 -q)
-  fi
-
-  if ! printf '%s\n' "$SQL" | "${EXEC_CMD[@]}" >/dev/null; then
-    die "write failed. Check the container name (-c), the database account (POSTGRES_* in .env), and that the role has pgcrypto permission."
+# Connection info priority: command line > --dsn/$ARTEX_PG_DSN > config.json
+if [[ -z "$DSN" && -z "$HOST$USER$DBNAME" ]]; then
+  [[ -n "${ARTEX_PG_DSN:-}" ]] && DSN="$ARTEX_PG_DSN"
+fi
+if [[ -z "$DSN" && -z "$HOST$USER$DBNAME" ]]; then
+  cfg="${CONFIG:-config.json}"
+  if [[ -f "$cfg" ]]; then
+    info "reading database config from $cfg"
+    apply_config_fields < <(read_config_json "$cfg")
   fi
 fi
+
+
+declare -a PSQL_ARGS=()
+if [[ -n "$DSN" ]]; then
+  PSQL_ARGS=("$DSN")
+  target="$DSN"
+else
+  [[ -n "$USER"   ]] || die "missing database user (-U) or a valid config.json/DSN"
+  [[ -n "$DBNAME" ]] || die "missing database name (-d) or a valid config.json/DSN"
+  HOST="${HOST:-127.0.0.1}"; PORT="${PORT:-5432}"; SSLMODE="${SSLMODE:-disable}"
+  PSQL_ARGS=(-h "$HOST" -p "$PORT" -U "$USER" -d "$DBNAME")
+  [[ -n "$SSLMODE" ]] && export PGSSLMODE="$SSLMODE"
+  [[ -n "$DBPASS" ]] && export PGPASSWORD="$DBPASS"
+  target="$USER@$HOST:$PORT/$DBNAME"
+fi
+
+info "target database: $target"
+if [[ "$ASSUME_YES" -ne 1 ]]; then
+  read -r -p "Reset the ARTEX password in this database? [y/N] " ans
+  [[ "$ans" == "y" || "$ans" == "Y" ]] || die "cancelled"
+fi
+
+if ! printf '%s\n' "$SQL" | psql "${PSQL_ARGS[@]}" -v ON_ERROR_STOP=1 -q >/dev/null; then
+  die "write failed. If it reports a pgcrypto permission/missing error, use a role allowed to create extensions, or run CREATE EXTENSION pgcrypto manually first."
+fi
+
 
 unset ARTEX_RESET_NEWPASS
 echo "✓ ARTEX admin password has been reset. Restart ARTEX, then log in with username ARTEX and the new password. Sessions from before the restart stop working."

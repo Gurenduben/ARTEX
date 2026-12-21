@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-
-	"github.com/Autumn-27/artex/config"
 )
 
 // Pinned environment variables, defaults, limits, and labels from CONTRACT.md.
@@ -187,23 +185,19 @@ type PanelConfig struct {
 	RunnerToken string
 }
 
-// ModeFromEnv reads ARTEX_SANDBOX. Unset/empty defaults to "required",
-// except on Termux/Android (config.IsTermuxOrAndroid) where the Docker
-// runner cannot exist and the default is "off" instead: local execution
-// with the loud degraded-mode warnings sandbox=off has always produced,
-// never a silent fallback. An explicit ARTEX_SANDBOX always wins.
+// ModeFromEnv reads ARTEX_SANDBOX. This fork deploys without Docker (see
+// TERMUX.md), so unset/empty defaults to "off": local execution with the
+// loud degraded-mode warnings sandbox=off has always produced, never a
+// silent fallback. "required" remains available to an operator who sets
+// ARTEX_SANDBOX=required explicitly and runs an external artex-runner;
+// an explicit ARTEX_SANDBOX always wins over the default.
 func ModeFromEnv() (string, error) {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv(EnvSandboxMode)))
 	switch raw {
-	case "":
-		if config.IsTermuxOrAndroid() {
-			return ModeOff, nil
-		}
-		return ModeRequired, nil
+	case "", ModeOff:
+		return ModeOff, nil
 	case ModeRequired:
 		return ModeRequired, nil
-	case ModeOff:
-		return ModeOff, nil
 	default:
 		return "", fmt.Errorf("invalid %s=%q (want %q or %q)", EnvSandboxMode, raw, ModeRequired, ModeOff)
 	}

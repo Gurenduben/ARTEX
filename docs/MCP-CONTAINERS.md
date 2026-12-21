@@ -9,6 +9,12 @@ this optional runtime; it returns an explicit error without a panel fallback.
 
 ## Optional REA example
 
+> **This fork (Termux-only) ships no REA image**: `Dockerfile.mcp-rea` was
+> removed with the Docker deployment. The example below is upstream's
+> runner-side build recipe, kept for operators who supply their own
+> runner; there is no supported way to run REA MCP under `sandbox=off` or
+> on Termux from this repo.
+
 Build on the Docker engine used by the runner:
 
 ```sh

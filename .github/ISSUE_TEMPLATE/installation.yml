@@ -34,10 +34,9 @@ body:
     attributes:
       label: Installation method
       options:
-        - ./install.sh
-        - docker compose up -d --build
-        - docker-compose.ghcr.yml
-        - Prebuilt release binary
+        - ./termux-install.sh (Termux)
+        - ./install.sh (native build)
+        - Prebuilt release binary (build.sh)
         - Built from source
         - Other, explained below
     validations:

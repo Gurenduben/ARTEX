@@ -4,20 +4,24 @@
 # Usage:
 #   scripts/backup.sh [--with-data] [--keep N] [--output-dir DIR]
 #
-#   --with-data    also archive the bind-mounted data/ directory (worker
-#                  artifacts, evidence, skills state) as a tar.gz
+#   --with-data    also archive the data/ directory (worker artifacts,
+#                  evidence, skills state) as a tar.gz
 #   --keep N       number of db dumps to keep (default 14; data archives rotate
 #                  to the same count)
 #   --output-dir   where to write (default backups/, relative to the repo root)
 #
-# The database dump runs inside the postgres compose service, so no psql client
-# is needed on the host. Restore into an empty database:
-#   gunzip -c backups/artex-db-<ts>.sql.gz | docker compose exec -T postgres \
-#     sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# Native deployment (no Docker): the dump runs with the host's pg_dump
+# against ARTEX_PG_DSN when set, else the database fields in config.json,
+# else ARTEX_PG_HOST/PORT/USER/PASSWORD/DBNAME (defaults 127.0.0.1:5432
+# artex/artex — the termux-install.sh cluster on Termux). pg_dump comes
+# from the postgresql package (`pkg install postgresql` on Termux).
+# Restore into an empty database:
+#   gunzip -c backups/artex-db-<ts>.sql.gz | psql "$ARTEX_PG_DSN"
+# (or psql -h 127.0.0.1 -U artex -d artex with the termux-install.sh cluster).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n '2,16p' "$0" | sed -E 's/^# ?//'; }
+usage() { sed -n '2,24p' "$0" | sed -E 's/^# ?//'; }
 
 KEEP=14
 OUTPUT_DIR="backups"
@@ -35,15 +39,28 @@ done
 # leading zeros, which $((KEEP + 1)) would read as octal.
 case "$KEEP" in (*[!0-9]*|''|0*) echo "--keep must be a positive integer" >&2; exit 2 ;; esac
 
-# Compose reads .env for credentials; source it for the dump command too.
-if [ -f .env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . ./.env
-  set +a
+command -v pg_dump >/dev/null 2>&1 || { echo "pg_dump not found: install PostgreSQL client tools (Termux: pkg install postgresql)" >&2; exit 1; }
+
+# Connection resolution: ARTEX_PG_DSN > config.json fields > ARTEX_PG_* env.
+json_get() { # key -> value (simple string/number fields only)
+  grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" config.json 2>/dev/null | head -n1 \
+    | sed -E 's/^[^:]*:[[:space:]]*"([^"]*)"$/\1/'
+}
+PG_DUMP_ARGS=()
+if [ -n "${ARTEX_PG_DSN:-}" ]; then
+  PG_DUMP_ARGS=("$ARTEX_PG_DSN")
+elif [ -f config.json ]; then
+  PGHOST_VAL="$(json_get host)";        [ -n "$PGHOST_VAL" ] || PGHOST_VAL="127.0.0.1"
+  PGPORT_VAL="$(grep -o '"port"[[:space:]]*:[[:space:]]*[0-9]*' config.json | head -n1 | grep -o '[0-9]*$')"
+  PGUSER_VAL="$(json_get user)";        [ -n "$PGUSER_VAL" ] || PGUSER_VAL="artex"
+  PGDATABASE_VAL="$(json_get dbname)";  [ -n "$PGDATABASE_VAL" ] || PGDATABASE_VAL="artex"
+  PGPASSWORD_VAL="$(json_get password)"
+  [ -n "$PGPASSWORD_VAL" ] && export PGPASSWORD="$PGPASSWORD_VAL"
+  PG_DUMP_ARGS=(-h "$PGHOST_VAL" -p "${PGPORT_VAL:-5432}" -U "$PGUSER_VAL" -d "$PGDATABASE_VAL")
+else
+  PG_DUMP_ARGS=(-h "${ARTEX_PG_HOST:-127.0.0.1}" -p "${ARTEX_PG_PORT:-5432}" -U "${ARTEX_PG_USER:-artex}" -d "${ARTEX_PG_DBNAME:-artex}")
+  [ -n "${ARTEX_PG_PASSWORD:-}" ] && export PGPASSWORD="$ARTEX_PG_PASSWORD"
 fi
-PGUSER_NAME="${POSTGRES_USER:-artex}"
-PGDATABASE_NAME="${POSTGRES_DB:-artex}"
 
 mkdir -p "$OUTPUT_DIR"
 TS=$(date -u +%Y%m%dT%H%M%SZ)
@@ -53,26 +70,9 @@ if [ -e "$DB_OUT" ]; then
   exit 1
 fi
 
-COMPOSE_CMD=()
-detect_compose() {
-  local ver
-  if docker compose version >/dev/null 2>&1; then
-    COMPOSE_CMD=(docker compose)
-    return 0
-  elif command -v docker-compose >/dev/null 2>&1; then
-    ver="$(docker-compose --version 2>/dev/null || true)"
-    if [[ "$ver" =~ version[[:space:]]+v?([2-9]|[1-9][0-9]+)\. ]]; then
-      COMPOSE_CMD=(docker-compose)
-      return 0
-    fi
-  fi
-  return 1
-}
-detect_compose || { echo "Compose v2 ('docker compose' or standalone 'docker-compose' v2) not found" >&2; exit 1; }
-
-if ! "${COMPOSE_CMD[@]}" exec -T postgres pg_dump -U "$PGUSER_NAME" "$PGDATABASE_NAME" | gzip > "$DB_OUT"; then
+if ! pg_dump "${PG_DUMP_ARGS[@]}" | gzip > "$DB_OUT"; then
   rm -f "$DB_OUT"
-  echo "pg_dump failed (is the stack running?)" >&2
+  echo "pg_dump failed (is PostgreSQL running and reachable at the configured address?)" >&2
   exit 1
 fi
 gzip -t "$DB_OUT"
@@ -80,17 +80,11 @@ echo "wrote $DB_OUT ($(du -h "$DB_OUT" | cut -f1))"
 
 if [ "$WITH_DATA" -eq 1 ]; then
   DATA_OUT="$OUTPUT_DIR/artex-data-$TS.tar.gz"
-  # data/ contains files written by the container (root); unreadable ones make
-  # tar exit 2. Fail loudly rather than ship a partial archive.
-  # Note: with docker-compose.desktop.yml, data lives in a named Docker volume
-  # rather than host ./data; back it up via:
-  #   docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data
-  # or archive the Compose project's data volume (check names with
-  # `docker compose -f docker-compose.yml -f docker-compose.desktop.yml config --volumes`):
-  #   docker run --rm -v <project>_data:/from:ro -v "$PWD/backups":/to alpine tar -czf /to/artex-data.tar.gz -C /from .
+  # Unreadable files under data/ make tar exit 2. Fail loudly rather than
+  # ship a partial archive.
   if ! tar -czf "$DATA_OUT" data 2>"$OUTPUT_DIR/.tar.err"; then
     rm -f "$DATA_OUT"
-    echo "data archive failed (run as root so container-written files are readable):" >&2
+    echo "data archive failed (unreadable files under data/?):" >&2
     head -5 "$OUTPUT_DIR/.tar.err" >&2
     rm -f "$OUTPUT_DIR/.tar.err"
     exit 1

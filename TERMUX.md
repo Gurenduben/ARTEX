@@ -1,21 +1,25 @@
 # ARTEX on Termux (Android, no Docker)
 
-ARTEX runs on a phone or tablet under [Termux](https://termux.dev) — no
-Docker daemon, no root, no Kubernetes. The trade is explicit: the
-container sandbox that isolates agent commands on a server cannot exist
-on stock Android, so on Termux agent commands execute locally in Termux
-itself (`ARTEX_SANDBOX=off`, the same degraded mode the server build
-offers for development). Everything else — the web console, the planner
-and worker agents, traffic recording, findings with evidence — is the
-same single binary.
+This fork deploys **only** natively on a phone or tablet under
+[Termux](https://termux.dev) — no Docker daemon, no containers, no root.
+The trade is explicit: the container sandbox that isolates agent
+commands on a server cannot exist on stock Android, so agent commands
+execute locally in Termux itself (`ARTEX_SANDBOX=off` is the default
+everywhere in this fork, with the loud degraded-mode banner). Everything
+else — the web console, the planner and worker agents, traffic
+recording, findings with evidence — is the same single binary. The
+Docker deployment (Dockerfiles, Compose files, Helm chart) has been
+removed from this fork; setting `ARTEX_SANDBOX=required` with an
+externally-run `artex-runner` remains possible in code but is not part
+of the shipped deployment.
 
-| | Docker install (default) | Termux |
-| --- | --- | --- |
-| PostgreSQL | container | Termux `postgresql` package, cluster in `~/artex-pgdata` |
-| Agent sandbox | disposable worker containers via `artex-runner` | **none** — local execution as your Termux user (`sandbox=off`) |
-| Agent identity | dedicated executor uid inside containers | your Termux app uid (Android has only one) |
-| Shared browser / Playwright | Chromium in the image | not available (no Chromium build for Termux) |
-| Recon tools | baked into the worker image | Termux packages + optional pinned downloads (`ARTEX_TERMUX_TOOLS=1`) |
+| Piece | Termux-only deployment |
+| --- | --- |
+| PostgreSQL | Termux `postgresql` package, cluster in `~/artex-pgdata` |
+| Agent sandbox | **none** — local execution as your Termux user (`sandbox=off`, the default) |
+| Agent identity | your Termux app uid (Android has only one; no privilege drop) |
+| Shared browser / Playwright | not available (no Chromium build for Termux) |
+| Recon tools | Termux packages + optional pinned downloads (`ARTEX_TERMUX_TOOLS=1`) |
 
 > **Security, plainly:** with `sandbox=off`, a prompt-injected or runaway
 > agent command runs with your Termux user's rights: it can read ARTEX's
@@ -42,7 +46,7 @@ cd ARTEX
 ```
 
 (`./install.sh` on Termux does the same thing — it hands off to
-`termux-install.sh`, since there is no Docker to offer.)
+`termux-install.sh`.)
 
 The installer:
 
@@ -60,7 +64,7 @@ Useful knobs:
 
 | Variable | Effect |
 | --- | --- |
-| `ARTEX_TERMUX_TOOLS=1` | also install the agent toolset: ripgrep/jq/nmap/dnsutils/whois/netcat from Termux packages, plus checksum-verified nuclei, httpx, subfinder, katana, ffuf, dalfox and sqlmap into `~/.local/bin` (same pins as the worker `Dockerfile`; the binaries are the upstream `linux_arm64` builds, which run under Termux) |
+| `ARTEX_TERMUX_TOOLS=1` | also install the agent toolset: ripgrep/jq/nmap/dnsutils/whois/netcat from Termux packages, plus checksum-verified nuclei, httpx, subfinder, katana, ffuf, dalfox and sqlmap into `~/.local/bin` (pinned versions/digests kept in `termux-install.sh`; the binaries are the upstream `linux_arm64` builds, which run under Termux) |
 | `ARTEX_SKIP_FRONTEND=1` | reuse an existing `server/webui/dist` instead of building the UI on-device (build it on a computer, copy the checkout over) |
 | `ARTEX_SKIP_NPM_CI=1` | skip `npm ci` in the frontend build (web/node_modules already present) |
 | `ARTEX_PGDATA`, `ARTEX_PG_PORT` | cluster directory / port (defaults `~/artex-pgdata`, `5432`) |
@@ -92,12 +96,12 @@ background it (`nohup ./termux-run.sh >artex.log 2>&1 &`):
 add your LLM provider key under **System → LLM** (or export
 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` before starting).
 
-The binary also detects Termux by itself: with `ARTEX_SANDBOX` unset it
-defaults to `off` (instead of `required`, which would refuse every
-task), skips the privilege drop, and takes the explicit degraded
-isolation path with its warning banner. `termux-run.sh` sets the same
-knobs explicitly so the posture is visible in `ps` and older binaries
-behave the same.
+With `ARTEX_SANDBOX` unset the binary defaults to `off` (local
+execution) on every platform in this fork, and on Termux it also skips
+the privilege drop and takes the explicit degraded isolation path with
+its warning banner, since Android's single app UID cannot isolate agent
+processes from the server. `termux-run.sh` sets the same knobs
+explicitly so the posture is visible in `ps`.
 
 ### Keeping it alive
 
@@ -161,14 +165,15 @@ With `sandbox=off`, agent `Bash` runs in Termux with your `PATH`
 - **Slow / hot** — expected: a phone SoC also running PostgreSQL and
   agent tools. Lower the worker concurrency in **System → Settings**.
 
-## What stays the same
+## Your state
 
 `config.json`, `data/`, `keys/` and the PostgreSQL cluster are your
-state; back them up like any other install (the task-archive/export
-features in the UI work unchanged). To move back to a Docker install
-later, dump the database (`pg_dump` from the Termux PostgreSQL tools)
-and restore it into the Compose database, and copy `data/` and
-`keys/` alongside — the schema and on-disk formats are identical,
-only the execution backend differs. Don't copy the raw cluster
-directory between architectures: PostgreSQL data files are
-machine-format dependent.
+state; back them up like any other install — `scripts/backup.sh` now
+dumps natively with `pg_dump` (against `ARTEX_PG_DSN` or `config.json`),
+and the task-archive/export features in the UI work unchanged. To move
+this data to an ARTEX install on another machine later, dump the
+database (`scripts/backup.sh`) and restore it into that install's
+PostgreSQL, and copy `data/` and `keys/` alongside — the schema and
+on-disk formats are identical. Don't copy the raw cluster directory
+between architectures: PostgreSQL data files are machine-format
+dependent.

@@ -1,4 +1,13 @@
-# ARTEX Sandbox MVP (`docker-compose.sandbox.yml`)
+# ARTEX Sandbox (`ARTEX_SANDBOX=required`, explicit opt-in)
+
+> **This fork deploys without containers** (Termux-only; see
+> [../TERMUX.md](../TERMUX.md)). The container sandbox described below is
+> **not** the default and its deployment files (Dockerfiles, Compose
+> overlays) no longer ship in this repo. The machinery remains in code
+> for an operator who sets `ARTEX_SANDBOX=required` explicitly and runs
+> an `artex-runner` themselves; with the variable unset, ARTEX defaults
+> to `off` (local execution, loud degraded-mode banner). Everything
+> below describes the required-mode machinery only.
 
 The sandbox overlay separates the privileged **panel** (`artex`, holding
 PostgreSQL credentials, `jwt.key`, `secret.key`, `config.json`, and LLM keys)
@@ -8,7 +17,7 @@ from disposable per-task **worker** containers (`artex-worker:local`).
 
 1. **`artex` (panel)**: API, UI, DB-only tools (`report_finding`, `insert_assets`,
    `record_fact`). Never mounts `/var/run/docker.sock` and never executes agent
-   commands locally when `ARTEX_SANDBOX=required` (default).
+   commands locally when `ARTEX_SANDBOX=required`.
 2. **`artex-runner` (`:8789` on internal `runner-net`)**: The **only** service
    mounting an engine socket. The host side comes from `ARTEX_DOCKER_SOCK` (default
    `/var/run/docker.sock`, set automatically for rootless Podman), and it is always
@@ -50,49 +59,41 @@ from disposable per-task **worker** containers (`artex-worker:local`).
 
 ## Running with the sandbox
 
-The runner, worker and proxy are part of `docker-compose.yml` and
-`docker-compose.ghcr.yml`. `install.sh` and `update.sh` generate
-`ARTEX_RUNNER_TOKEN` and build the three images:
+In this fork there is no shipped way to build the runner/worker/proxy
+images: the Dockerfiles and Compose files that used to build them were
+removed with the Docker deployment. Required mode therefore only works
+if you supply and run an `artex-runner` (and its worker/egress-proxy
+images) yourself, then point the panel at it:
 
 ```bash
-./install.sh   # first install
-./update.sh    # existing checkout
+export ARTEX_SANDBOX=required
+export ARTEX_RUNNER_URL=http://127.0.0.1:8789
+export ARTEX_RUNNER_TOKEN=<shared secret>
+./start.sh
 ```
 
-Manual, from a source checkout (put `ARTEX_RUNNER_TOKEN` in `.env` once):
+Exact semantics, network layout and the security boundary are unchanged
+from upstream and described below.
+
+## Default in this fork: `ARTEX_SANDBOX=off`
+
+With `ARTEX_SANDBOX` unset, ARTEX defaults to **`off`**: agent commands
+execute locally as the user running ARTEX (degraded mode — prominent
+startup warning banner, and `sandbox=off` recorded in every task event
+log). This is the Termux deployment model; see
+[../TERMUX.md](../TERMUX.md) for the security trade-off. Setting
+`ARTEX_SANDBOX=required` explicitly restores the upstream behavior: if
+`artex-runner` is unavailable, ARTEX refuses to start new tasks and
+pauses running tasks rather than falling back to local execution.
 
 ```bash
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d
-```
-
-From the published images:
-
-```bash
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-`docker-compose.sandbox.yml` is kept as a compatibility overlay; it is no longer
-required.
-
-## Breaking change: `ARTEX_SANDBOX=required` by default
-
-Starting with this release, `ARTEX_SANDBOX` defaults to **`required`**. If
-`artex-runner` is unavailable, ARTEX refuses to start new tasks and pauses
-running tasks rather than falling back to local execution on the panel.
-
-To opt out explicitly in development (degraded mode — logs a prominent startup
-warning banner and records `sandbox=off` in every task event log):
-
-```bash
-ARTEX_SANDBOX=off
+ARTEX_SANDBOX=off        # this fork's default (unset behaves the same)
+ARTEX_SANDBOX=required   # opt-in, needs an external artex-runner
 ```
 
 ### Tool availability in required mode
 
-Task commands use the tools installed in the worker image. The stock worker
+Task commands use the tools installed in the worker image (this fork ships no worker image; see above). The stock worker
 includes Bash, curl, DNS utilities, Git, jq, Nmap, and Python. The panel and
 worker have separate package lists in [the panel Dockerfile](../Dockerfile) and
 [the worker Dockerfile](../Dockerfile.worker). The task egress policy also

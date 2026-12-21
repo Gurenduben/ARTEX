@@ -58,8 +58,8 @@ func BaseDir() string {
 	return dir
 }
 
-// KeyDir holds jwt.key and secret.key: ARTEX_JWT_KEY_DIR (the Docker image points
-// it at the /app/keys volume) or the base dir. Never the browsable data dir.
+// KeyDir holds jwt.key and secret.key: ARTEX_JWT_KEY_DIR (deployments may point
+// it at a dedicated directory) or the base dir. Never the browsable data dir.
 func KeyDir() string {
 	dir := strings.TrimSpace(os.Getenv("ARTEX_JWT_KEY_DIR"))
 	if dir == "" {

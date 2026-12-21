@@ -1,8 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ARTEX installer for Termux (Android) — no Docker.
 #
-# Termux cannot run a Docker daemon, so this script provisions the same
-# pieces the Compose stack provides, natively:
+# This fork deploys only under Termux (no Docker), so this script
+# provisions everything the deployment needs, natively:
 #   * PostgreSQL from Termux packages (initdb cluster under $HOME),
 #   * a config.json pointing the binary at it on 127.0.0.1,
 #   * the single-binary build (embedded Next.js UI) via ./build.sh.
@@ -121,9 +121,10 @@ EOF
 fi
 
 # ── Optional agent toolset ───────────────────────────────────────────────────
-# The Docker worker image bundles these; on Termux the agent's Bash runs in
+# The upstream server worker image bundled these; on Termux the agent's Bash runs in
 # Termux itself, so make the same tools reachable on PATH. Versions and
-# SHA-256 digests mirror the Dockerfile pins — keep them in sync.
+# SHA-256 digests are the pinned upstream release values (mirroring the
+# upstream Dockerfile pins) — keep them in sync when bumping versions.
 if [ "${ARTEX_TERMUX_TOOLS:-0}" = "1" ]; then
   info "Installing the optional agent toolset into $TOOLS_DIR"
   pkg install -y unzip python || warn "unzip/python install failed; pinned downloads below need unzip"
@@ -184,7 +185,7 @@ if [ "${ARTEX_TERMUX_TOOLS:-0}" = "1" ]; then
     git clone --quiet --depth 1 --branch 1.9.9 https://github.com/sqlmapproject/sqlmap "$HOME/.local/share/sqlmap" \
       || warn "sqlmap clone failed; skipping"
   fi
-  # Same pin as the Dockerfile: tag 1.9.9 must be this exact commit.
+  # Same pin as upstream: tag 1.9.9 must be this exact commit.
   SQLMAP_COMMIT=cceda39208b5aad478de2c3f731df4239d9881f6
   if [ -f "$HOME/.local/share/sqlmap/sqlmap.py" ]; then
     if [ "$(git -C "$HOME/.local/share/sqlmap" rev-parse HEAD 2>/dev/null)" != "$SQLMAP_COMMIT" ]; then
