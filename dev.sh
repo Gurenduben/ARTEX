@@ -17,8 +17,14 @@ trap cleanup EXIT INT TERM
 # self-test stops the start (server/isolation.go).
 go run ./cmd/artex -addr :8787 -proxy 127.0.0.1:8788 &
 
-# Frontend hot reload (Vite/Next dev server, /api reverse-proxied to :8787).
-( cd web && npm run dev ) &
+# Frontend hot reload (Next dev server, /api reverse-proxied to :8787).
+# Turbopack (the next dev default in Next 16) has no android/arm64 native
+# bindings, so on Termux run webpack instead.
+if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null)" = "Android" ]; then
+  ( cd web && npx next dev --webpack ) &
+else
+  ( cd web && npm run dev ) &
+fi
 
 echo "[dev] backend :8787 / proxy :8788 / frontend http://localhost:5173  (Ctrl-C to exit)"
 wait
