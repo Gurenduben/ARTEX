@@ -6,6 +6,16 @@
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
+# Termux has no Docker daemon to offer: the native installer is idempotent
+# (keeps config.json, data/ and the PostgreSQL cluster, rebuilds the
+# binary), so it doubles as the updater there. See TERMUX.md.
+if [ -n "${TERMUX_VERSION:-}" ]; then
+  exec ./termux-install.sh "$@"
+fi
+case "${PREFIX:-}" in
+  */com.termux/*) exec ./termux-install.sh "$@" ;;
+esac
+
 info(){ printf '\033[36m[*]\033[0m %s\n' "$*"; }
 ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }

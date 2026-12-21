@@ -1,0 +1,174 @@
+# ARTEX on Termux (Android, no Docker)
+
+ARTEX runs on a phone or tablet under [Termux](https://termux.dev) — no
+Docker daemon, no root, no Kubernetes. The trade is explicit: the
+container sandbox that isolates agent commands on a server cannot exist
+on stock Android, so on Termux agent commands execute locally in Termux
+itself (`ARTEX_SANDBOX=off`, the same degraded mode the server build
+offers for development). Everything else — the web console, the planner
+and worker agents, traffic recording, findings with evidence — is the
+same single binary.
+
+| | Docker install (default) | Termux |
+| --- | --- | --- |
+| PostgreSQL | container | Termux `postgresql` package, cluster in `~/artex-pgdata` |
+| Agent sandbox | disposable worker containers via `artex-runner` | **none** — local execution as your Termux user (`sandbox=off`) |
+| Agent identity | dedicated executor uid inside containers | your Termux app uid (Android has only one) |
+| Shared browser / Playwright | Chromium in the image | not available (no Chromium build for Termux) |
+| Recon tools | baked into the worker image | Termux packages + optional pinned downloads (`ARTEX_TERMUX_TOOLS=1`) |
+
+> **Security, plainly:** with `sandbox=off`, a prompt-injected or runaway
+> agent command runs with your Termux user's rights: it can read ARTEX's
+> keys, `config.json` (database credentials) and data, and anything else
+> in your Termux home. That is acceptable for a personal device you
+> control and point at targets you own; it is **not** a multi-user or
+> hostile-target hardened deployment. Keep the console bound to
+> loopback (the default), don't expose the port, and don't run tasks
+> against targets you don't trust with shell access to your phone. The
+> target gate, intercept rules and scope allowlists still apply to the
+> tools' own traffic — they just can't contain a compromised shell.
+
+## Install
+
+Use Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or
+[GitHub](https://github.com/termux/termux-app/releases) (the Play Store
+build is years behind and may lack current packages). Then, in Termux:
+
+```bash
+pkg install git
+git clone https://github.com/BaaRai/ARTEX.git
+cd ARTEX
+./termux-install.sh
+```
+
+(`./install.sh` on Termux does the same thing — it hands off to
+`termux-install.sh`, since there is no Docker to offer.)
+
+The installer:
+
+1. `pkg install`s Go, Node.js, git, curl, rsync and PostgreSQL;
+2. initialises a PostgreSQL cluster in `~/artex-pgdata` (trust auth, but
+   listening on `127.0.0.1` only), creates the `artex` role/database and
+   writes a matching `config.json` (skipped if you already have a
+   `config.json` or set `ARTEX_PG_DSN`);
+3. builds the single binary with `./build.sh` — a pure-Go
+   `linux/arm64` executable with the Next.js UI embedded. The first
+   build compiles the frontend (`npm ci` + static export) and can take
+   a while and a few hundred MB of RAM on-device.
+
+Useful knobs:
+
+| Variable | Effect |
+| --- | --- |
+| `ARTEX_TERMUX_TOOLS=1` | also install the agent toolset: ripgrep/jq/nmap/dnsutils/whois/netcat from Termux packages, plus checksum-verified nuclei, httpx, subfinder, katana, ffuf, dalfox and sqlmap into `~/.local/bin` (same pins as the worker `Dockerfile`; the binaries are the upstream `linux_arm64` builds, which run under Termux) |
+| `ARTEX_SKIP_FRONTEND=1` | reuse an existing `server/webui/dist` instead of building the UI on-device (build it on a computer, copy the checkout over) |
+| `ARTEX_SKIP_NPM_CI=1` | skip `npm ci` in the frontend build (web/node_modules already present) |
+| `ARTEX_PGDATA`, `ARTEX_PG_PORT` | cluster directory / port (defaults `~/artex-pgdata`, `5432`) |
+| `ARTEX_TERMUX_PG_USER`, `ARTEX_TERMUX_PG_DB` | role/database to create (defaults `artex`) |
+| `NODE_OPTIONS=--max-old-space-size=4096` | raise Node's heap if the frontend build is OOM-killed on a low-RAM device |
+
+## Run
+
+```bash
+./termux-run.sh
+```
+
+This starts the local PostgreSQL cluster if it isn't answering yet,
+takes a `termux-wake-lock` when Termux:API is installed, and runs
+`./artex` under the `start.sh` supervisor (crash → restart with
+backoff; Ctrl-C stops cleanly). Defaults:
+
+- console: `http://127.0.0.1:8787` — open it in the Android browser on
+  the same device, or from a computer with `adb forward tcp:8787 tcp:8787`;
+- recording proxy: `127.0.0.1:8788`;
+- overrides via `ARTEX_TERMUX_ADDR` / `ARTEX_TERMUX_PROXY` env vars or
+  plain artex flags after the script name, e.g.
+  `./termux-run.sh -addr 0.0.0.0:8787`.
+
+First visit: `/setup` asks for the one-time setup token printed in the
+startup log — Ctrl-C, look for `Setup token` in the output, or if you
+background it (`nohup ./termux-run.sh >artex.log 2>&1 &`):
+`grep "Setup token" artex.log`. Then choose the console password and
+add your LLM provider key under **System → LLM** (or export
+`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` before starting).
+
+The binary also detects Termux by itself: with `ARTEX_SANDBOX` unset it
+defaults to `off` (instead of `required`, which would refuse every
+task), skips the privilege drop, and takes the explicit degraded
+isolation path with its warning banner. `termux-run.sh` sets the same
+knobs explicitly so the posture is visible in `ps` and older binaries
+behave the same.
+
+### Keeping it alive
+
+Android aggressively kills background apps. To keep ARTEX running:
+run it in a Termux session you leave open (or under `tmux`, via
+`pkg install tmux`), install Termux:API + `pkg install termux-api` for
+`termux-wake-lock` (the run script uses it when present), and exempt
+Termux from battery optimisation in Android Settings → Apps → Termux →
+Battery → Unrestricted.
+
+### Updating
+
+```bash
+cd ARTEX
+git pull
+./termux-install.sh   # idempotent: keeps config.json, data/ and the DB cluster
+./termux-run.sh
+```
+
+## Agent tools on Termux
+
+With `sandbox=off`, agent `Bash` runs in Termux with your `PATH`
+(including `$PREFIX/bin` and `~/.local/bin`), so anything you
+`pkg install` is available to the agents. Notes:
+
+- `nmap` works as an unprivileged connect scan (`-sT`); SYN/UDP/OS
+  scans need root/raw sockets and will fail unrooted.
+- Browser tools (Playwright/Chromium, the shared-browser live view)
+  are unavailable — agents will report the browser MCP as failed;
+  text/HTTP exploration is unaffected.
+- Python packages the agents generate code against install normally
+  (`pkg install python` + `pip`), same as on a desktop.
+- nuclei's template set is not baked in (that's ~1 GB); on first use
+  nuclei downloads it itself, which works because local execution has
+  network egress (set `NUCLEI_TEMPLATES_DIR` if you pre-seed them).
+
+## Troubleshooting
+
+- **`http://127.0.0.1:8787` doesn't answer** — check the startup output
+  first (the setup-token line and any `[config]` errors are printed
+  there). `curl -sS http://127.0.0.1:8787/api/health` should return
+  `{"ok":true}` on-device. Port busy? `./termux-run.sh -addr 127.0.0.1:8789 -proxy 127.0.0.1:8790`.
+- **PostgreSQL didn't start** — `tail -n 50 ~/artex-pgdata.log`.
+  "must be run as the invoking user" / root refusals mean you started
+  it from a rooted `su` shell — use a normal Termux session, or set
+  `ARTEX_PG_DSN` to an external database and skip the local cluster.
+- **`initdb` locale errors** — the installer passes `--encoding=UTF8`;
+  if it still complains, `pkg update` and re-run `./termux-install.sh`
+  (the cluster is only created once, so fixing the environment first
+  matters — delete `~/artex-pgdata` only if it was created broken).
+- **Frontend build killed (OOM)** — set
+  `NODE_OPTIONS=--max-old-space-size=2048` (or lower, per device), or
+  build the UI on a computer and re-run with `ARTEX_SKIP_FRONTEND=1`
+  after copying `server/webui/dist` into the checkout.
+- **`go: downloading …` hangs forever** — module downloads need network
+  to `proxy.golang.org`; `pkg` packages likewise. Re-run once on Wi-Fi.
+- **Setup token lost** — it's only printed at startup for a fresh
+  install (before the first account exists); if the console already has
+  an account, just log in. A forgotten console password can be reset
+  with `./reset-password.sh`, as on any other install.
+- **Slow / hot** — expected: a phone SoC also running PostgreSQL and
+  agent tools. Lower the worker concurrency in **System → Settings**.
+
+## What stays the same
+
+`config.json`, `data/`, `keys/` and the PostgreSQL cluster are your
+state; back them up like any other install (the task-archive/export
+features in the UI work unchanged). To move back to a Docker install
+later, dump the database (`pg_dump` from the Termux PostgreSQL tools)
+and restore it into the Compose database, and copy `data/` and
+`keys/` alongside — the schema and on-disk formats are identical,
+only the execution backend differs. Don't copy the raw cluster
+directory between architectures: PostgreSQL data files are
+machine-format dependent.

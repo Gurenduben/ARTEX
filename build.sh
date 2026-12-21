@@ -8,6 +8,9 @@
 #   ARTEX_TARGET_OS=linux             One target OS in single-target mode.
 #   ARTEX_TARGET_ARCH=amd64           One target arch in single-target mode.
 #   ARTEX_TARGETS=linux/amd64,...     Comma-separated targets for multi-target mode.
+#                                     android/arm64 is accepted for Termux/Android
+#                                     builds (see TERMUX.md); building on the
+#                                     device itself normally uses linux/arm64.
 #   ARTEX_BUILD_VERSION=vX.Y.Z        Version embedded in the binary and archive name.
 #   ARTEX_OUTPUT=/path/to/artex       Explicit binary path in single-target mode.
 #   ARTEX_OUTPUT_DIR=dist             Directory for default binary paths.
@@ -216,8 +219,8 @@ build_target() {
   goos="${target%%/*}"
   goarch="${target##*/}"
   case "$goos" in
-    linux|darwin|windows) ;;
-    *) die "unsupported OS: $goos (supported: linux, darwin, windows)" ;;
+    linux|darwin|windows|android) ;;
+    *) die "unsupported OS: $goos (supported: linux, darwin, windows, android)" ;;
   esac
 
   binary_name="artex"

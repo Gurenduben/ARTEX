@@ -631,6 +631,23 @@ UPX is disabled by default: self-extracting binaries may be incompatible with so
 virtualization environments or security policies. Pass `--upx` only after confirming the target
 runtime supports it.
 
+### Option 6: Termux on Android (no Docker)
+
+ARTEX also runs under [Termux](https://termux.dev) on a phone or tablet — PostgreSQL from
+Termux packages, the binary built on-device, agents executing locally (`sandbox=off` is the
+Termux default). No Docker daemon and no root required:
+
+```bash
+pkg install git
+git clone https://github.com/BaaRai/ARTEX.git
+cd ARTEX
+./termux-install.sh   # PostgreSQL + config.json + on-device build
+./termux-run.sh       # http://127.0.0.1:8787
+```
+
+See [TERMUX.md](TERMUX.md) for the details, the optional agent toolset
+(`ARTEX_TERMUX_TOOLS=1`), and the security trade-off of local execution.
+
 ---
 
 ## Configuration
