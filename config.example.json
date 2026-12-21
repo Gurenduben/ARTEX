@@ -1,10 +1,10 @@
 {
   "_comment": "Copy as config.json or set ARTEX_CONFIG to its path. This file configures PostgreSQL, the skill directory, and the optional Scanner User-Agent.",
 
-  "_comment_database": "PostgreSQL connection. Precedence: environment variable ARTEX_PG_DSN > database in this file. Two ways, pick one: (A) fill in the component fields below; (B) fill only database.dsn with a full connection string.",
+  "_comment_database": "PostgreSQL connection. On Termux, termux-install.sh writes this file for you (127.0.0.1:5432, user/db artex). Precedence: environment variable ARTEX_PG_DSN > database in this file. Two ways, pick one: (A) fill in the component fields below; (B) fill only database.dsn with a full connection string.",
   "database": {
     "host": "127.0.0.1",
-    "port": 5433,
+    "port": 5432,
     "user": "artex",
     "password": "",
     "dbname": "artex",

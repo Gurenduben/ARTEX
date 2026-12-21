@@ -118,10 +118,11 @@ func TestSandboxRequiredRefusesTaskStartWhenRunnerDown(t *testing.T) {
 		t.Fatalf("Engine.Pause did not call runner.Kill: %+v", stub.kills)
 	}
 
-	// Verify ModeFromEnv defaults to required.
+	// Verify ModeFromEnv defaults to off (this fork deploys without
+	// Docker; required is opt-in via an explicit ARTEX_SANDBOX=required).
 	t.Setenv(sandbox.EnvSandboxMode, "")
-	if m, err := sandbox.ModeFromEnv(); err != nil || m != sandbox.ModeRequired {
-		t.Fatalf("ModeFromEnv() = %q %v, want required", m, err)
+	if m, err := sandbox.ModeFromEnv(); err != nil || m != sandbox.ModeOff {
+		t.Fatalf("ModeFromEnv() = %q %v, want off", m, err)
 	}
 	t.Setenv(sandbox.EnvSandboxMode, "bogus")
 	if _, err := sandbox.ModeFromEnv(); err == nil {

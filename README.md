@@ -44,42 +44,35 @@ justify it, and every autonomous action passes through scope rules, approval gat
 
 ---
 
-> **Installing ARTEX for the first time?** [INSTALL.md](INSTALL.md) has the three-command Docker
-> setup, the first login with the setup token, and fixes for the most common installation errors.
+> **Installing ARTEX for the first time?** This fork deploys on Termux (Android) with no
+> Docker — [INSTALL.md](INSTALL.md) has the install flow, first login with the setup token, and
+> fixes for the most common errors; [TERMUX.md](TERMUX.md) is the full Termux guide.
 
 ## Quick start
 
+This fork runs on Android under [Termux](https://termux.dev) — there is no Docker deployment
+anymore (no Dockerfiles or Compose files ship in this repo). PostgreSQL comes from Termux
+packages, the binary is built on-device with the web UI embedded, and agent commands execute
+locally in Termux (`ARTEX_SANDBOX=off`, the default everywhere in this fork — read the security
+note in [TERMUX.md](TERMUX.md)):
+
 ```bash
+pkg install git
 git clone https://github.com/Gurenduben/ARTEX.git
 cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (and optionally an LLM key)
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d            # starts PostgreSQL, the panel and the runner
+./termux-install.sh   # PostgreSQL cluster + config.json + on-device build
+./termux-run.sh       # starts PostgreSQL if needed, then ARTEX under start.sh
 ```
 
-The `artex-worker` and `artex-egress-proxy` images are build-only services: the runner
-instantiates them per task from the Docker socket, and a plain `docker compose up -d --build`
-does not build them, so the first task of a fresh install would fail with
-`No such image: artex-egress-proxy:local` (#900).
+Open **http://127.0.0.1:8787** in the browser on the device. On the first visit `/setup` asks
+for the one-time setup token printed at startup (`grep "Setup token" artex.log` if you
+backgrounded it with `nohup ./termux-run.sh >artex.log 2>&1 &`); then choose the console password
+and add your LLM provider under **System → LLM** (or export `ANTHROPIC_API_KEY` /
+`OPENAI_API_KEY`). To reach the console from a computer instead:
+`adb forward tcp:8787 tcp:8787`, then open <http://localhost:8787> there. Outside Termux,
+`./install.sh` builds the same single binary against an existing PostgreSQL — see
+[Installation](#installation).
 
-Open **http://localhost:8787**. On the first visit `/setup` asks for the one-time setup token
-printed at startup:
-
-```bash
-docker compose logs artex | grep "Setup token"
-```
-
-> **On Docker Desktop for Windows or macOS**, add the Desktop overlay so agent isolation holds:
-> run the two build commands above, then start with
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d`. Without it the
-> `artex` container crash-loops on the isolation self-test. See
-> [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos).
-
-> Multi-arch release images (`linux/amd64`, `linux/arm64`) are published to GitHub Container
-> Registry at `ghcr.io/baarai/artex`; `0.7.1` and later pull anonymously. For pulling the
-> prebuilt image and all other installation paths (script, binaries, source, release archives),
-> see [Installation](#installation).
 
 ---
 
@@ -375,270 +368,12 @@ worker remains confined to the intent it claimed.
 
 ## Installation
 
-> Requires **PostgreSQL**; exploration requires an **LLM** (`ANTHROPIC_API_KEY` or
-> `OPENAI_API_KEY`, also configurable in the UI).
+> Requires **PostgreSQL** — on Termux the installer provisions it from Termux packages; elsewhere
+> point ARTEX at an existing server (see [External PostgreSQL](#external-postgresql)). Exploration
+> requires an **LLM** (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, also configurable in the UI).
+> This fork ships no Docker deployment: there are no Dockerfiles or Compose files to build.
 
-### Option 1: one-click install script (recommended)
-
-```bash
-git clone https://github.com/Gurenduben/ARTEX.git
-cd ARTEX
-./install.sh
-```
-
-The script detects or installs Docker, then offers **① all-Docker** (writes `.env`, builds the
-panel, runner and sandbox images, starts the stack) or **② local build and run** (generates
-`config.json`, builds the embedded binary, starts it).
-
-Open **http://localhost:8787**; `/setup` asks for the one-time setup token printed at startup
-(`docker compose logs artex | grep "Setup token"`).
-
-The UI listens on `127.0.0.1` by default. To reach it from another machine (or from Windows when
-ARTEX runs inside WSL), set `ARTEX_BIND_ADDR=0.0.0.0` in `.env` (the setup token still protects the
-first-run claim), or keep loopback and use a reverse proxy or SSH tunnel.
-
-### Option 2: Docker (Compose checkout build or prebuilt GHCR image)
-
-Build from a checkout with Docker Compose:
-
-```bash
-git clone https://github.com/Gurenduben/ARTEX.git
-cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD, optionally ANTHROPIC_API_KEY
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d
-# → http://localhost:8787
-```
-
-The two build commands are both needed: `artex-worker` and `artex-egress-proxy` are build-only
-services the runner instantiates per task, and a plain `docker compose up -d --build` skips them
-(the first task then fails with `No such image: artex-egress-proxy:local`, #900).
-
-The checkout build needs the Docker **buildx** plugin (BuildKit). Docker Desktop and
-get.docker.com include it; distro packages and Homebrew's docker CLI (Colima) may not. If
-`docker buildx version` fails, install `docker-buildx-plugin` or `docker-buildx`, or on macOS
-`brew install docker-buildx`. Without it the build stops at the first stage with
-`failed to parse platform`.
-
-The release workflow publishes a multi-arch image (`linux/amd64`, `linux/arm64`) to GitHub
-Container Registry on each `v*` tag, with tags `:latest`, `:v<version>`, and `:<version>`.
-`0.7.1` is published and the `docker pull` below works without GHCR credentials; the release
-workflow verifies that every published image pulls anonymously and fails the job otherwise.
-
-The standalone container requires an existing PostgreSQL database reachable from the container.
-Set the `ARTEX_PG_*` variables below. The example uses Docker Desktop's
-`host.docker.internal` to reach PostgreSQL on the host. On native Linux Docker Engine, add
-`--add-host=host.docker.internal:host-gateway` to `docker run` for a host database, or use
-the reachable hostname of your database server.
-
-```bash
-docker pull ghcr.io/baarai/artex:latest
-
-mkdir -p data keys
-docker run -d --name artex \
-  --security-opt no-new-privileges:true \
-  -p 127.0.0.1:8787:8787 \
-  -p 127.0.0.1:8788:8788 \
-  -e ARTEX_PG_HOST=host.docker.internal \
-  -e ARTEX_PG_PORT=5432 \
-  -e ARTEX_PG_USER=artex \
-  -e ARTEX_PG_PASSWORD='yourpass' \
-  -e ARTEX_PG_DBNAME=artex \
-  -e ARTEX_PG_SSLMODE=disable \
-  -e ARTEX_JWT_KEY_DIR=/app/keys \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/keys:/app/keys" \
-  ghcr.io/baarai/artex:latest
-# → http://localhost:8787  (docker logs artex | grep "Setup token")
-```
-
-In `docker-compose.yml` and `docker-compose.ghcr.yml`, `POSTGRES_PASSWORD` is passed to ARTEX as
-its own variable. The server percent-encodes it into the connection URL, so a password may contain
-`/`, `?`, `%`, `@`, `:` or spaces. In `.env`, quote a value that contains `#`, and write `$$` for a
-literal `$`. The `ARTEX_PG_*` variables take the password raw; quote it in a shell.
-
-The image includes a scanner toolchain (`nmap`, `nuclei`, `httpx`, `katana`, `ffuf`, `dalfox`,
-`sqlmap`, `ripgrep`, `curl`, `npm`, …), baked nuclei templates
-(`$NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates`), bundled ffuf wordlists
-(`$WORDLISTS_DIR=/opt/wordlists`: `common.txt`, `api.txt`, `subdomains.txt`,
-`params.txt` — see `wordlists/README.md`; bigger upstream sets via
-`wordlists/fetch-seclists.sh`) and built-in `/app/skills`. The GHCR Compose file below
-persists `./keys` and `./data`; it does not mount a host `skills/` directory, so the image's
-built-in skills are used.
-
-#### Compose stack from the prebuilt image
-
-`docker-compose.ghcr.yml` runs the same ARTEX + PostgreSQL stack from the released image, with no
-checkout build. It pins `0.7.1` unless `ARTEX_IMAGE_TAG` overrides it. Download the file and
-`.env.example` once:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/BaaRai/ARTEX/main/docker-compose.ghcr.yml
-curl -fsSLO https://raw.githubusercontent.com/BaaRai/ARTEX/main/.env.example
-cp .env.example .env            # set POSTGRES_PASSWORD, ARTEX_RUNNER_TOKEN (openssl rand -hex 32)
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-# --profile build-only also pulls artex-worker and artex-egress-proxy. The runner
-# starts them per task; without them the stack looks healthy but the first task fails.
-docker compose -f docker-compose.ghcr.yml up -d
-# → http://localhost:8787  (docker compose -f docker-compose.ghcr.yml logs artex | grep "Setup token")
-```
-
-Update the stack without a git checkout:
-
-```bash
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-# --profile build-only also updates artex-worker and artex-egress-proxy, which the
-# runner starts per task; a plain pull leaves the old sandbox images in place.
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-`ARTEX_IMAGE_TAG` defaults to `0.7.1` in `docker-compose.ghcr.yml`; set it to a newer tag (for
-example `ARTEX_IMAGE_TAG=v0.7.2`) to pin explicitly, or to `latest` to float. To use
-custom skills, copy them into a host directory and add `- ./skills:/app/skills` to the `artex`
-volumes, which overrides the built-in `/app/skills`.
-
-#### Docker Desktop on Windows and macOS
-
-Docker Desktop runs containers inside a Linux VM and serves the project's `./data`, `./keys` and
-`./skills` host directories into the container as bind mounts the server cannot lock down. The
-agent-isolation self-test (the fail-closed privilege drop) then refuses to start, so the `artex`
-container crash-loops at startup with `self-test failed ... Bash can create files in /app/data`. At
-startup the server runs as root and `chown`/`chmod`s those paths so the uid-10001 agent executor
-cannot write to them; on Docker Desktop it cannot: Windows/WSL forces the bind mount world-writable
-(`0777`) and ignores `chown`/`chmod`, while macOS serves it as a `fakeowner` filesystem that reports
-`root:root 0755` inside the container but does not enforce it, so uid 10001 can still create files.
-(That is also why the `chmod -R go-w` workaround helps on WSL but does nothing on a Mac.)
-
-Layer `docker-compose.desktop.yml` over the base file to swap those three host bind mounts for
-Docker-managed named volumes, which live inside the VM's own filesystem where the server's
-permission hardening takes effect, so isolation stays **enabled** (no `-dev-insecure-no-isolation`):
-
-If you are migrating an **existing bind-mount deployment** whose Postgres database already holds
-encrypted secrets, seed the named `keys` and `data` volumes **before the first `up`** (or set
-`ARTEX_SECRET_KEY`), otherwise ARTEX will refuse to start against a database with sealed secrets and
-an empty `keys` volume:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml create artex
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./keys/. artex:/app/keys
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./data/. artex:/app/data
-```
-
-Then start the stack:
-
-```bash
-# From this checkout — the build-only sandbox images need an explicit build (#900):
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d
-# or, from the prebuilt image (use -f docker-compose.ghcr.yml in the migration commands above too):
-docker compose -f docker-compose.ghcr.yml -f docker-compose.desktop.yml up -d
-```
-
-Keep the same `-f` pair for every later `docker compose` command (`logs`, `up -d artex`, `down`,
-`cp`): `-f docker-compose.yml -f docker-compose.desktop.yml` for local builds, or
-`-f docker-compose.ghcr.yml -f docker-compose.desktop.yml` when running the prebuilt GHCR image. The
-named volumes persist across rebuilds, but `data` and `keys` are no longer directly browsable at the
-project path — inspect or back them up with
-`docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data` (and
-the same for `/app/keys`, substituting `-f docker-compose.ghcr.yml` for GHCR). `/app/skills` is seeded
-from the image's baked skills the first time the volume is created; with a local checkout you can
-refresh it with
-`docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp ./skills/. artex:/app/skills`,
-while GHCR-only installs without a checkout can either stop the stack (`down`) and remove the
-`skills` volume so the next start re-seeds built-in skills from the new image, or bind-mount a host
-directory of custom skills. **Native-Linux installs on a Linux filesystem do not need this overlay**
-— there host bind mounts enforce POSIX ownership and modes, so the default `docker-compose.yml`
-already passes the self-test and keeps `./data`, `./keys` and `./skills` on the host. (Note: Docker
-Engine inside WSL2 with the repository under `/mnt/c` hits the same `0777` bind-mount limitation as
-Docker Desktop — either use this overlay or move the repository onto WSL2's native Linux ext4
-filesystem.)
-
-For remote MCP you can choose `http` (Streamable HTTP) or `sse` (legacy SSE) in system settings.
-Legacy SSE servers usually establish the event stream with `GET /sse` and receive JSON-RPC over
-`/message?sessionId=...`; configure the URL as `/sse` and send `Authorization: Bearer <token>`.
-
-### Optional: Ghidra static binary analysis
-
-An optional sidecar adds Ghidra's `analyzeHeadless` behind the built-in `ghidra_*` tools and the
-`ghidra` skill: upload a binary from the run directory, poll the analysis, then decompile functions,
-list strings and rank the attack surface. Binaries are analyzed, never executed.
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.ghidra.yml up -d
-```
-
-The opt-in overlay starts the digest-pinned `ghidra-headless-rest` image on an isolated
-`internal: true` Compose network (no host port, no outbound egress, `read_only`, `cap_drop: ALL`,
-`no-new-privileges`, `pids_limit`/`mem_limit`/`cpus`) and attaches `artex` to both `default` and
-`ghidra-internal` (`ARTEX_GHIDRA_URL=http://ghidra:9090`). Without the overlay nothing changes and
-the tools report that the service is not configured. See [`docs/ghidra.md`](docs/ghidra.md) for the
-trust boundary, tool list, resource use and troubleshooting.
-
-### Option 3: prebuilt binaries (Releases)
-
-Download the zip for your platform from [Releases](https://github.com/BaaRai/ARTEX/releases). It
-contains `artex`, `start.sh` (`start.bat` on Windows), `skills/` and `config.example.json`:
-
-```bash
-cp config.example.json config.json   # fill in the database connection
-./start.sh                           # → http://localhost:8787
-```
-
-Start with `start.sh` / `start.bat`, not `./artex`: it is a daemon script that restarts the process
-after a backoff. To keep it in the background: `nohup ./start.sh >artex.log 2>&1 &`.
-
-#### Verifying a release
-
-Each release attaches `SHA256SUMS` and a CycloneDX SBOM, `artex-<tag>.cdx.json` (Go modules in the
-linux/amd64 binary, the frontend `package-lock.json`, `go.mod`/`go.sum`), next to the zips. The zips
-also carry a GitHub build provenance attestation. Releases published before this was added have
-neither.
-
-```bash
-sha256sum -c SHA256SUMS                           # add --ignore-missing if you downloaded only some zips
-gh attestation verify <zip> --repo BaaRai/ARTEX   # built by this repository's release workflow
-```
-
-### Option 4: build the single binary from source
-
-Requires Node.js >= 20.9 (Node 22 LTS recommended; the frontend uses Next.js 16) and Go. `./build.sh` checks the Node version up front.
-
-```bash
-cd web && npm ci && npm run build:static && cd ..
-cp -r web/out server/webui/dist
-CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
-./start.sh
-```
-
-Only `-tags embedui` embeds the frontend into the binary.
-
-### Option 5: cross-platform release archives
-
-`build.sh` builds and embeds the frontend, strips debug info, and writes zips for Linux
-amd64/arm64, macOS amd64/arm64 and Windows amd64 by default:
-
-```bash
-./build.sh --release
-# output: dist/artex-<version>-*.zip
-
-ARTEX_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
-./build.sh --target linux/amd64 --upx
-```
-
-UPX is disabled by default: self-extracting binaries may be incompatible with some kernels,
-virtualization environments or security policies. Pass `--upx` only after confirming the target
-runtime supports it.
-
-### Option 6: Termux on Android (no Docker)
-
-ARTEX also runs under [Termux](https://termux.dev) on a phone or tablet — no Docker daemon and
-no root required. There is no Android build of the container runner, so the pieces the Compose
-stack provides come from Termux packages instead, and agent commands execute locally in Termux
-itself (`ARTEX_SANDBOX=off` is the automatic default on Termux; the binary detects Termux and
-starts in that explicit degraded mode with its warning banner — everything else, the console, the
-agents, traffic recording and findings with evidence, is the same single binary).
+### Option 1: Termux install script (recommended)
 
 Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or
 [GitHub](https://github.com/termux/termux-app/releases) (the Play Store build is years behind),
@@ -652,55 +387,93 @@ cd ARTEX
 ./termux-run.sh
 ```
 
-`./install.sh` (and `./update.sh`) on Termux do the same thing — they hand off to
-`termux-install.sh`, since there is no Docker to offer.
+(`./install.sh` and `./update.sh` inside Termux delegate to `termux-install.sh`.)
 
 `termux-install.sh` is idempotent and:
 
 1. `pkg install`s Go, Node.js, git, curl, rsync and PostgreSQL;
-2. initialises a PostgreSQL cluster in `~/artex-pgdata` listening on `127.0.0.1` only
-   (trust auth — Termux has one OS user), creates the `artex` role and database, and writes a
-   matching `config.json`. If you already have a `config.json` or set `ARTEX_PG_DSN`, provisioning
-   is skipped and the external database is used unchanged;
-3. builds the single binary with `./build.sh` (pure-Go `linux/arm64`, Next.js UI embedded via
-   `-tags embedui`). The first build also compiles the frontend (`npm ci` + static export) and can
-   take a while on-device.
+2. initialises a PostgreSQL cluster in `~/artex-pgdata` listening on `127.0.0.1` only (trust auth —
+   Termux has one OS user), creates the `artex` role/database, and writes a matching `config.json`.
+   If you already have a `config.json` or set `ARTEX_PG_DSN`, provisioning is skipped and the
+   external database is used unchanged;
+3. builds `./artex` with `./build.sh` — a pure-Go `linux/arm64` binary with the Next.js UI
+   embedded. The first build also compiles the frontend and can take a while on-device.
 
-`termux-run.sh` starts the local PostgreSQL cluster if it isn't answering yet, takes a
+`termux-run.sh` starts the local PostgreSQL cluster if it isn't answering, takes a
 `termux-wake-lock` when Termux:API is installed, and runs `./artex` under the `start.sh`
-supervisor (crash → restart with backoff, Ctrl-C stops cleanly). Open
-**http://127.0.0.1:8787** in the browser on the device and paste the one-time setup token from the
-startup log into `/setup` (background it with `nohup ./termux-run.sh >artex.log 2>&1 &` and use
-`grep "Setup token" artex.log`). To reach the console from a computer instead, run
-`adb forward tcp:8787 tcp:8787` — or `./termux-run.sh -addr 0.0.0.0:8787` to bind all interfaces
-(see the warning below before doing that).
+supervisor (crash → restart with backoff; Ctrl-C stops cleanly). The console binds
+`127.0.0.1:8787` and the recording proxy `127.0.0.1:8788` by default; override with
+`ARTEX_TERMUX_ADDR` / `ARTEX_TERMUX_PROXY` or plain flags after the script name
+(`./termux-run.sh -addr 0.0.0.0:8787` — see the security note in [TERMUX.md](TERMUX.md) before
+exposing the port). Exempt Termux from Android battery optimisation if you leave it running in
+the background.
 
 Useful knobs:
 
 | Variable | Effect |
 | --- | --- |
-| `ARTEX_TERMUX_TOOLS=1` | also install the agent toolset: ripgrep/jq/nmap/dnsutils/whois/netcat from Termux packages, plus checksum-verified nuclei, httpx, subfinder, katana, ffuf, dalfox and sqlmap into `~/.local/bin` (same pins as the worker `Dockerfile`) |
-| `ARTEX_SKIP_FRONTEND=1` | reuse an existing `server/webui/dist` instead of building the UI on-device (build it on a computer and copy the checkout over) |
+| `ARTEX_TERMUX_TOOLS=1` | also install the agent toolset: ripgrep/jq/nmap/dnsutils/whois/netcat from Termux packages, plus checksum-verified nuclei, httpx, subfinder, katana, ffuf, dalfox and sqlmap into `~/.local/bin` |
+| `ARTEX_SKIP_FRONTEND=1` | reuse an existing `server/webui/dist` instead of building the UI on-device (build it on a computer, copy the checkout over) |
 | `ARTEX_PGDATA` / `ARTEX_PG_PORT` | PostgreSQL cluster directory / port (defaults `~/artex-pgdata`, `5432`) |
-| `ARTEX_TERMUX_ADDR` / `ARTEX_TERMUX_PROXY` | console / recording-proxy listen addresses (defaults `127.0.0.1:8787` / `127.0.0.1:8788`); plain artex flags after the script name override them, e.g. `./termux-run.sh -addr :9000` |
+| `ARTEX_TERMUX_PG_USER` / `ARTEX_TERMUX_PG_DB` | role/database to create (defaults `artex`) |
 
-> **Security:** with the container sandbox unavailable, agent `Bash`, custom tools and MCP stdio
-> servers run **as your Termux user** and can read ARTEX's keys, `config.json` (database
-> credentials) and data — the same exposure as `ARTEX_SANDBOX=off` on a server, announced by the
-> degraded-isolation startup banner. The target gate, intercept rules and scope allowlists still
-> govern the tools' own traffic; they cannot contain a compromised shell. Keep the console on
-> loopback (the default), exempt Termux from Android battery optimisation if you leave it running
-> in the background, and only run tasks against targets you trust with shell access to the device.
+Agent commands run locally (`sandbox=off`, the default) as your Termux user. Read the security
+section in [TERMUX.md](TERMUX.md) before running tasks: on this deployment a prompt-injected
+command can read ARTEX's keys, config and data.
 
-Agent tools work as on a desktop Termux install — anything on `PATH` (`$PREFIX/bin`,
-`~/.local/bin`) is available to agent `Bash`. Notes: `nmap` is an unprivileged connect scan
-(`-sT`; SYN/UDP/OS scans need root), and the browser tools (Playwright/Chromium and the shared
-browser) are unavailable on Termux. To update later: `git pull && ./termux-install.sh` (keeps
-`config.json`, `data/` and the database cluster), then `./termux-run.sh` again. Full details,
-including troubleshooting (PostgreSQL not starting, frontend build running out of memory, ports
-in use), are in [TERMUX.md](TERMUX.md).
+### Option 2: native build outside Termux
 
----
+Requires Go 1.26, Node.js ≥ 20.9 (22 recommended) and a reachable PostgreSQL:
+
+```bash
+git clone https://github.com/Gurenduben/ARTEX.git
+cd ARTEX
+export ARTEX_PG_DSN=postgres://artex:secret@127.0.0.1:5432/artex?sslmode=disable
+./install.sh            # writes config.json from ARTEX_PG_* if needed, builds ./artex
+./start.sh
+```
+
+Open **http://127.0.0.1:8787**; `/setup` asks for the one-time setup token printed at startup.
+Agent commands again run locally (`sandbox=off` default, degraded-isolation banner on hosts
+without a root privilege drop).
+
+### Option 3: build the single binary from source
+
+Requires Node.js ≥ 20.9 (Node 22 LTS recommended; the frontend uses Next.js 16) and Go. `./build.sh`
+checks the Node version up front.
+
+```bash
+cd web && npm ci && npm run build:static && cd ..
+cp -r web/out server/webui/dist
+CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+./start.sh
+```
+
+Only `-tags embedui` embeds the frontend into the binary. `build.sh` also accepts explicit
+targets, including Termux/Android builds (`--target android/arm64`; on-device builds normally use
+`linux/arm64`, which runs on the Android kernel):
+
+```bash
+./build.sh --target linux/arm64
+./build.sh --release   # multi-platform archives + SHA256SUMS (see Option 4)
+```
+
+### Option 4: release archives from build.sh
+
+```bash
+./build.sh --release
+# output: dist/artex-<version>-*.zip
+```
+
+UPX is disabled by default: self-extracting binaries may be incompatible with some kernels,
+virtualization environments or security policies. Pass `--upx` only after confirming the target
+runtime supports it.
+
+### Optional: Ghidra static binary analysis
+
+The `ghidra_*` tools talk to an external Ghidra sidecar over HTTP (`ARTEX_GHIDRA_URL`, see
+[`docs/ghidra.md`](docs/ghidra.md)). This fork ships no sidecar deployment; unset, the tools
+simply report "not configured".
 
 ## Configuration
 
@@ -720,7 +493,7 @@ in use), are in [TERMUX.md](TERMUX.md).
 "LLM Configuration" page, which can also add a local Ollama server as a keyless provider (format
 "Ollama", default base URL `http://127.0.0.1:11434/v1`). Optional:
 `ARTEX_LLM_PROVIDER` (`anthropic | openai | openai-responses | ollama | bedrock-gateway`), `ARTEX_LLM_MODEL`,
-`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`. The model list and the connection test only reach public addresses; to test a local server, add its exact `host:port` to `ARTEX_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example `host.docker.internal:11434`). On a self-hosted model, see [docs/local-models.md](docs/local-models.md) for the four settings that decide whether a task can finish by proof.
+`ARTEX_LLM_BASE_URL`, `ARTEX_LLM_PROXY`. The model list and the connection test only reach public addresses; to test a local server, add its exact `host:port` to `ARTEX_LLM_PRIVATE_ENDPOINTS` (comma-separated, for example `127.0.0.1:11434`). On a self-hosted model, see [docs/local-models.md](docs/local-models.md) for the four settings that decide whether a task can finish by proof.
 
 **Base URL gotcha**: for the Anthropic format, enter the host **without** `/v1` (for example
 `https://api.anthropic.com`); ARTEX appends `/v1/messages`. OpenAI-format providers append
@@ -832,8 +605,8 @@ recording proxy).
 
 ### External PostgreSQL
 
-ARTEX already supports an external PostgreSQL 16+ instance — the `postgres` service in
-`docker-compose.yml` is only the bundled default. Because the database is startup configuration and
+ARTEX already supports an external PostgreSQL 16+ instance — the cluster `termux-install.sh`
+creates on Termux is only the bundled default. Because the database is startup configuration and
 the system's single source of truth, there is no runtime database switcher in the UI: change the
 environment variables and restart the server to point at another instance.
 
@@ -853,38 +626,6 @@ Configure the connection with either a full connection string or individual part
   - `ARTEX_PG_DBNAME` — database name
   - `ARTEX_PG_SSLMODE` — TLS mode (`disable`, `require`, `verify-ca`, `verify-full`)
 
-#### Compose without the bundled `postgres` service
-
-To run ARTEX against an external PostgreSQL server with Docker Compose, remove the `postgres`
-service, the `depends_on` block, and the `pgdata` volume from `docker-compose.yml`, and point
-`artex` at your database:
-
-```yaml
-services:
-  artex:
-    image: ghcr.io/baarai/artex:latest
-    security_opt:
-      - "no-new-privileges:true"
-    environment:
-      # Option A: individual parts (recommended; percent-encodes special characters)
-      ARTEX_PG_HOST: ${ARTEX_PG_HOST:?Set ARTEX_PG_HOST in .env}
-      ARTEX_PG_PORT: ${ARTEX_PG_PORT:-5432}
-      ARTEX_PG_USER: ${ARTEX_PG_USER:-artex}
-      ARTEX_PG_PASSWORD: ${ARTEX_PG_PASSWORD:?Set ARTEX_PG_PASSWORD in .env}
-      ARTEX_PG_DBNAME: ${ARTEX_PG_DBNAME:-artex}
-      ARTEX_PG_SSLMODE: ${ARTEX_PG_SSLMODE:-require}
-      # Option B: full DSN (overrides ARTEX_PG_* when set)
-      # ARTEX_PG_DSN: ${ARTEX_PG_DSN}
-      ARTEX_JWT_KEY_DIR: /app/keys
-    ports:
-      - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
-      - "127.0.0.1:8788:8788"
-    volumes:
-      - ./data:/app/data
-      - ./keys:/app/keys
-    restart: unless-stopped
-```
-
 #### Local disk usage (`data/`)
 
 Moving PostgreSQL to an external host does **not** move the runtime `data/` directory off local
@@ -897,7 +638,7 @@ offload cold task archives to object storage.
 ### Reverse proxy deployment (HTTPS / exposing only 443)
 
 The frontend, API and SSE stream share port 8787 (the binary listens on `127.0.0.1:8787` by
-default; the Docker container publishes on `127.0.0.1`), and the activity stream is same-origin by
+default), and the activity stream is same-origin by
 default, so **no `NEXT_PUBLIC_SSE_BASE` is needed**: expose 443 and keep 8787 internal.
 
 SSE keeps a long-lived connection with continuous pushes, so the proxy **must disable buffering**;
@@ -947,13 +688,8 @@ budget and an attacker who fails 10 logins blocks everyone, admin included, for 
 Keep the `X-Forwarded-For` line and set `ARTEX_TRUSTED_PROXIES` (comma-separated CIDRs, empty by
 default) to the address ARTEX sees the proxy connect from:
 
-- **nginx and ARTEX both on the host** (binary, `./start.sh`): the peer is `127.0.0.1`; start ARTEX
-  with `ARTEX_TRUSTED_PROXIES=127.0.0.1/32`.
-- **nginx on the host, ARTEX in Docker** (`docker-compose.yml`): the connection reaches the
-  container from the Docker bridge gateway (a `172.x` address), not from `127.0.0.1`. Find it with
-  `docker network inspect artex_default --format '{{(index .IPAM.Config 0).Gateway}}'` (the network
-  is `<project directory>_default`), put `ARTEX_TRUSTED_PROXIES=<gateway>/32` in `.env`, then
-  `docker compose up -d`.
+- **nginx and ARTEX on the same host** (binary, `./start.sh`): the peer is `127.0.0.1`; start
+  ARTEX with `ARTEX_TRUSTED_PROXIES=127.0.0.1/32`.
 
 For a peer in that list, ARTEX reads `X-Forwarded-For` from the right and takes the first address
 that is not a trusted proxy; from any other peer the header is ignored. Trust only proxies you run:
@@ -1008,20 +744,13 @@ scripts/backup.sh --with-data          # db dump + host data/ archive, keep 14
 scripts/backup.sh --keep 7             # db only, keep 7
 ```
 
-> **With `docker-compose.desktop.yml` (named volumes):** `--with-data` archives the host `./data`
-> directory, not the Docker-managed `data` volume. Back up the named volume directly via
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml cp artex:/app/data ./data`
-> (use `-f docker-compose.ghcr.yml -f docker-compose.desktop.yml` for GHCR), or archive it with
-> `docker run --rm -v <project>_data:/from:ro -v "$PWD/backups":/to alpine tar -czf /to/artex-data.tar.gz -C /from .`
-> (where `<project>_data` is the Compose project's `data` volume — inspect volume names with
-> `docker compose -f docker-compose.yml -f docker-compose.desktop.yml config --volumes` and
-> `docker volume ls`; back up the project's `keys` volume the same way).
-
-With the `postgres` service running and the target database empty, restore the dump:
+With PostgreSQL running and the target database empty, restore the dump natively (against
+`ARTEX_PG_DSN` when set, else the `config.json` database — on Termux the
+`termux-install.sh` cluster at `127.0.0.1:5432`):
 
 ```bash
-gunzip -c backups/artex-db-<timestamp>.sql.gz | docker compose exec -T postgres \
-  sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+gunzip -c backups/artex-db-<timestamp>.sql.gz | psql "$ARTEX_PG_DSN"
+# or, with env/config defaults: psql -h 127.0.0.1 -U artex -d artex
 ```
 
 Stored secrets (LLM API keys, proxies and gateway custom headers, MCP env, task credentials, notification channel config,
@@ -1042,23 +771,12 @@ Daily cron example (03:20, operator crontab):
 
 ### Updating and upgrading
 
-> Upgrading swaps the program and never touches data: the Postgres volume `pgdata`, `./data`
+> Upgrading swaps the program and never touches data: the PostgreSQL cluster, `./data`
 > (traffic index, task files, transcripts), `./keys` (`jwt.key`, `secret.key`) and `./skills` are
 > preserved. **No manual database step is needed**: on every start ARTEX applies its embedded
 > `schema.sql` baseline, then any pending numbered migration from `db/migrations/`, in order, each
 > in its own transaction. Restarting the new binary is the upgrade. Back up `./data`, `keys/` and
 > the database before upgrading.
-
-> **On the [Docker Desktop overlay](#docker-desktop-on-windows-and-macos) (Windows/macOS)**, `data`,
-> `keys` and `skills` are named volumes rather than host directories. `data` and `keys` carry across
-> upgrades the same way, but the `skills` volume is seeded from the image only when it is first
-> created, so a newer image's updated built-in skills do not reach an existing volume. After
-> upgrading, either refresh it from a local checkout with `docker compose -f docker-compose.yml -f
-> docker-compose.desktop.yml cp ./skills/. artex:/app/skills`, or — for GHCR installs without a
-> checkout — stop the stack first (`docker compose -f docker-compose.ghcr.yml -f
-> docker-compose.desktop.yml down`, or `-f docker-compose.yml` for local builds) before removing the
-> volume (`docker volume rm <project>_skills`, checking the project's volume name via `docker compose ... config --volumes` / `docker volume ls`) so the next start re-seeds built-in skills from the new
-> image (alternatively, bind-mount a host directory of custom skills).
 
 **Update banner (opt-in, off by default)**: start ARTEX with `ARTEX_UPDATE_CHECK=1` to ask the
 public GitHub releases API for the latest tag, at most once per 24 hours (cached in memory; a
@@ -1079,54 +797,27 @@ git reset --hard origin/main
 git stash pop             # only if you stashed
 ```
 
-Your data is unaffected: `./data`, the `pgdata` volume and `./skills` are not part of git history.
+Your data is unaffected: `./data`, `keys/`, the PostgreSQL cluster and `./skills` are not part of git history.
 
-#### Option 1: one-click update script
-
-```bash
-cd ARTEX
-./update.sh
-```
-
-The script optionally `git pull`s, then offers **① Docker update** (rebuilds the panel, runner and
-sandbox images, then recreates `artex` and `artex-runner`) or **② local build update** (rebuild the
-frontend static assets, then recompile `./artex`; restart the process for it to take effect).
-
-#### Option 2: Docker (Compose or GHCR image)
+#### Option 1: Termux (recommended)
 
 ```bash
 cd ARTEX
 git pull
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d artex artex-runner
-docker image prune -f            # optional
+./termux-install.sh   # idempotent: keeps config.json, data/ and the DB cluster, rebuilds ./artex
+./termux-run.sh       # restart to pick up the new build
 ```
 
-The `--profile build-only` build keeps the per-task sandbox images current with the checkout, the
-same as `./update.sh` does; without it a pull that changed `Dockerfile.worker` or
-`Dockerfile.egress-proxy` would leave the running stack on the old images (#900).
+(`./update.sh` inside Termux does the same.)
 
-If running the prebuilt `ghcr.io/baarai/artex` container directly, pull the new tag (`docker pull
-ghcr.io/baarai/artex:latest` or a pinned `:v<version>`) and recreate the container with the same
-`/app/data` and `/app/keys` mounts. If you run the prebuilt Compose stack, the update is:
+#### Option 2: native build (outside Termux)
 
 ```bash
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml up -d
+cd ARTEX
+./update.sh           # git pull --ff-only, then rebuild ./artex; restart the process afterwards
 ```
 
-#### Option 3: prebuilt binaries
-
-Download the new zip, stop the old process, overwrite `artex` and `skills/` (keep `config.json` and
-`data/`), then restart:
-
-```bash
-cp -r <extracted dir>/skills ./ && cp <extracted dir>/artex ./
-./start.sh
-```
-
-#### Option 4: build from source
+#### Option 3: build from source manually
 
 ```bash
 git pull
@@ -1308,44 +999,25 @@ contributors are not liable for any direct or indirect loss, data loss, system d
 dispute caused by the use of this tool (whether used properly or not). **Downloading, installing or
 using this project means you have read, understood and agreed to all of the above terms.**
 
-## Container Sandbox (`ARTEX_SANDBOX=required` default)
+## Local execution (`ARTEX_SANDBOX=off`, the default)
 
-> **Breaking change:** `ARTEX_SANDBOX` defaults to `required`. Agent commands
-> (`Bash`, shell, custom command/script tools) execute inside disposable per-task
-> `artex-worker` containers via `artex-runner` rather than on the panel container.
-> If `artex-runner` is unavailable, ARTEX refuses to start tasks and pauses
-> running tasks with no local fallback. To explicitly opt out for local
-> development, set `ARTEX_SANDBOX=off` (logs a loud startup banner and writes
-> `sandbox=off` into each task's event log).
+> This fork deploys without containers: no Dockerfiles, Compose files or Helm chart ship in
+> this repo, and `ARTEX_SANDBOX` defaults to `off` on every platform.
 
-The runner, worker and proxy services are part of `docker-compose.yml` and the
-GHCR compose file. `install.sh` and `update.sh` generate `ARTEX_RUNNER_TOKEN` and
-build the three images:
+Agent commands (`Bash`, shell, custom command/script tools) execute locally as the user running
+ARTEX — your Termux app user on Android. The startup banner says so loudly, and every task's
+event log records `sandbox=off`. What still applies: human-in-the-loop intercept approvals and
+argv-prefix rules, scope/target-gate checks in the built-in tools, token/turn budgets, the noise
+governor, and prompt-injection framing of tool output. What does **not** exist in this
+deployment: per-process uid isolation (Android/Termux has a single app UID and no privilege
+drop), container network namespaces, and network-layer egress enforcement — an agent shell runs
+with your user's full rights and can read ARTEX's keys, `config.json` and data. Keep the console
+on loopback and only run tasks against targets you trust with shell access to the host; see
+[TERMUX.md](TERMUX.md) for the Termux-specific guidance.
 
-```bash
-./install.sh          # first install
-./update.sh           # existing checkout
-```
-
-Manual, from a source checkout:
-
-```bash
-# Put ARTEX_RUNNER_TOKEN=$(openssl rand -hex 32) in .env once.
-docker compose build artex artex-runner
-docker compose --profile build-only build artex-worker artex-egress-proxy
-docker compose up -d
-```
-
-From the published images:
-
-```bash
-# ARTEX_RUNNER_TOKEN must be set in .env.
-docker compose -f docker-compose.ghcr.yml --profile build-only pull
-docker compose -f docker-compose.ghcr.yml up -d
-```
-
-`docker-compose.sandbox.yml` remains as a compatibility overlay for existing
-commands; it is no longer required.
-
-See [`docs/SANDBOX.md`](docs/SANDBOX.md) for the runner API, per-task internal
-network, HTTP/SOCKS5 egress allowlist proxy, and security boundary.
+`ARTEX_SANDBOX=required` remains in the code as an explicit opt-in for operators who run an
+external `artex-runner` (`ARTEX_RUNNER_URL` / `ARTEX_RUNNER_TOKEN`): in that mode agent commands
+run inside runner-managed worker containers instead, and tasks are refused/paused while the
+runner is unavailable, with no local fallback. The runner/worker images are no longer built by
+this repo's scripts. See [`docs/SANDBOX.md`](docs/SANDBOX.md) for that machinery (runner API,
+egress allowlist proxy, security boundary) where it still applies.

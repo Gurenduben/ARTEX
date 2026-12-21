@@ -1,5 +1,14 @@
 # egress-guard
 
+> **Not shipped in this fork:** the egress-guard overlay ran as a Docker
+> Compose service (`egress-guard/Dockerfile` + `docker-compose.egress.yml`
+> are removed from this Termux-only fork; Android/Termux cannot run it —
+> no `NET_ADMIN`, no Docker networks). The scripts and scope lists remain
+> for operators who wire the export themselves; ARTEX's own scope/target
+> gate checks are the egress control in this deployment. See
+> [../TERMUX.md](../TERMUX.md).
+
+
 DNS-driven egress allowlist for the ARTEX container. It blocks data from leaving
 to arbitrary hosts (e.g. a malicious PoC sending the keys to an attacker) without
 breaking asset discovery: any subdomain of an in-scope domain is allowed

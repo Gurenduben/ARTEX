@@ -18,13 +18,13 @@
 - **Describe the change.** State the problem, the behavior change and what you tested. A pull request with no description is a request for changes.
 - **Provider support stays generic.** Any OpenAI- or Anthropic-compatible endpoint works through a model profile; provider convenience goes in as a neutral preset (name and base URL) or a docs recipe, with no vendor logos, promotional codes, baked vendor endpoints, or vendor-specific environment variables. A new wire format needs a schema migration, a profile save/load test, and a live connection test.
 
-## Updating Docker image pins
+## Updating pinned tool versions
 
-The Dockerfile and the PostgreSQL service in `docker-compose.yml` use a readable tag followed
-by a digest. Review these pins regularly for upstream security updates. When refreshing a pin,
-run `docker buildx imagetools inspect <image>:<tag>` and use the top-level index digest. Check
-that the index includes `linux/amd64` and `linux/arm64` before proposing the update. Record the
-old and new digests in the PR so reviewers can verify the change.
+This fork ships no container build. The pinned recon-tool downloads used by the optional
+Termux toolset live in `termux-install.sh` (`ARTEX_TERMUX_TOOLS=1`): version plus SHA-256 per
+architecture, mirroring the upstream server Dockerfile pins. When bumping one, update the
+version and both digests together, verify the digest against the upstream release asset, and
+record the old and new values in the PR so reviewers can verify the change.
 
 ## Issues
 

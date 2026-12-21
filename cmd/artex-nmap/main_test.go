@@ -386,17 +386,3 @@ func TestTaskProxyScanBounded(t *testing.T) {
 		t.Fatalf("--max-rate 20 not honoured for 5 connections: exit %d in %v\n%s\n%s", code, took, out, errOut)
 	}
 }
-
-// The worker image puts this scan on the PATH as nmap.
-func TestWorkerImageInstallsTaskProxyScan(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile.worker"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	df := string(raw)
-	for _, want := range []string{"-o /out/artex-nmap ./cmd/artex-nmap", "COPY --from=wrap-build /out/artex-nmap /usr/local/bin/nmap"} {
-		if !strings.Contains(df, want) {
-			t.Fatalf("Dockerfile.worker lacks %q", want)
-		}
-	}
-}

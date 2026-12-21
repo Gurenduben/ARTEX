@@ -1,5 +1,9 @@
 # Installation video script
 
+> **Stale for this fork:** this script describes the upstream Docker install. The Termux-only
+> `INSTALL.md` in this repo no longer matches it; re-shoot against the Termux flow
+> (`termux-install.sh` / `termux-run.sh`) before recording.
+
 Audience: a first-time self-hoster who has Docker but has never seen ARTEX.
 Length: 75 to 90 seconds. Format: 16:9, 1080p, terminal and browser, captions, optional calm
 voiceover. The commands must match [INSTALL.md](../INSTALL.md); if the guide changes, update this
